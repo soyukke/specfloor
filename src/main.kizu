@@ -298,6 +298,9 @@ fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
         let frames = try frame_stats(frames_file);
         sample.fps = frames.mean_fps;
         sample.frame_time_ms = frames.mean_ms;
+        sample.frame_samples = frames.frames;
+        sample.frame_mean_ms = frames.mean_ms;
+        sample.frame_relative_variance = frames.relative_variance;
     }
     let report = estimate(info, sample, fps, gpu, isa);
     if mem::len(report_dir) > 0 {

@@ -22,8 +22,11 @@ pub struct Measurement{
     pub gpu_samples: i64,
     pub peak_effective_threads: f64,
     pub peak_thread_pct: ?f64,
+    pub peak_second_thread_pct: ?f64,
     pub fps: ?f64,
     pub frame_time_ms: ?f64,
+    pub frame_mean_ms: ?f64,
+    pub frame_relative_variance: ?f64,
     pub throttle_logical_processors: i64,
     pub throttle_pct: i64,
     pub early_exit: bool,
@@ -86,6 +89,7 @@ pub struct Estimate{
     pub fps_basis: []u8,
     pub baseline_fps: f64,
     pub bottleneck: []u8,
+    pub ram_diagnosis: []u8,
     pub vram_diagnosis: []u8,
     pub storage_diagnosis: []u8,
     pub survey_month: []u8,
@@ -233,21 +237,81 @@ fn gpu_score_need(sample: Measurement, ratio: f64, fps: i64, host: f64, fallback
     return frame_need;
 }
 
-fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f64,
-    host_gpu: f64, isa: i64, margin: f64, cpu_known: bool, gpu_known: bool) -> Tier {
-    var ram = gib(sample.peak_working_set_bytes);
-    if fps >= 60 {
-        ram = maximum(ram, gib(sample.peak_private_bytes));
+const ram_commit_gap = "Peak Private Commit substantially exceeds peak Working Set. Both tiers budget for commit backing; the resident headroom multiplier applies only to Working Set.";
+const recommended_fps = 60;
+const pacing_tolerance = 0.99;
+const pacing_candidate = "Frame cap or spin-wait candidate. Validate on hardware.";
+
+fn measured_pacing(sample: Measurement, gpu_util: f64) -> f64 {
+    let fps = or_zero(sample.fps);
+    let displayed_ms = or_zero(sample.frame_time_ms);
+    let busy = or_zero(sample.gpu_busy_p90_ms);
+    if sample.throttle_pct != 0 or sample.throttle_logical_processors != 0 or
+        or_zero(sample.peak_thread_pct) < 95.0 or or_zero(sample.peak_second_thread_pct) >= 90.0 or
+        !(fps > 0.0 and displayed_ms > 0.0) or gpu_util >= 90.0 {
+        return 0.0;
     }
-    let ram_needed = ram * margin + 2.0;
+    if sample.frame_samples |count| {
+        if count < 10 {
+            return 0.0;
+        }
+    } else {
+        return 0.0;
+    }
+    if sample.frame_relative_variance |variance| {
+        let mean_ms = or_zero(sample.frame_mean_ms);
+        if variance >= 0.0 and variance <= 0.01 and mean_ms > 0.0 and
+            gpu_headroom(busy, gpu_util, mean_ms) {
+            return 1000.0 / maximum(1000.0 / fps, maximum(mean_ms, displayed_ms));
+        }
+        return 0.0;
+    }
+    if sample.sampling_start_seconds |_| {
+        return 0.0;
+    }
+    if sample.frame_mean_ms |_| {
+        return 0.0;
+    }
+    if !gpu_headroom(busy, gpu_util, displayed_ms) or
+        !(fps * displayed_ms >= 990.0 and fps * displayed_ms <= 1010.0) {
+        return 0.0;
+    }
+    let caps = [3]f64{30.0, 60.0, 120.0};
+    for 0..3 |i| {
+        if fps >= caps[i] * 0.99 and fps <= caps[i] * 1.01 {
+            return fps;
+        }
+    }
+    return 0.0;
+}
+
+fn gpu_headroom(busy: f64, utilization: f64, interval: f64) -> bool {
+    if busy > 0.0 {
+        return busy <= interval * 0.85;
+    }
+    return utilization > 0.0 and utilization <= 80.0;
+}
+
+fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: Cpu,
+    host_gpu: f64, isa: i64, margin: f64, cpu_known: bool, gpu_known: bool, pacing_fps: f64) -> Tier {
+    let ram_needed = maximum(gib(sample.peak_working_set_bytes) * margin, gib(sample.peak_private_bytes)) + 2.0;
     var video: ?i64 = null;
     var video_need = 0.0;
     if sample.peak_dedicated_vram_bytes |measured| {
         video_need = gib(measured) * margin;
         video = cast<i64>(video_need + 0.999999);
     }
-    let single_need = host_cpu * ratio * margin * (or_zero(sample.peak_thread_pct)) / 100.0;
-    let total_need = host_cpu * ratio * margin * sample.peak_effective_threads;
+    var single_need = host_cpu.single * ratio * margin * or_zero(sample.peak_thread_pct) / 100.0;
+    var total_need = host_cpu.single * ratio * margin * sample.peak_effective_threads;
+    if pacing_fps >= cast<f64>(fps) * pacing_tolerance {
+        if single_need > host_cpu.single {
+            single_need = host_cpu.single;
+        }
+        let host_total = host_cpu.single * host_cpu.threads;
+        if total_need > host_total {
+            total_need = host_total;
+        }
+    }
     var cpu: []u8 = "Needs validation";
     var cores = 0;
     if cpu_known {
@@ -337,10 +401,13 @@ enum FpsSource {
 
 fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []u8, isa: i64, source: FpsSource) -> Estimate {
     let cpu_name = sample.cpu.as_bytes();
-    var host_cpu = 0.0;
+    var host_cpu = cpu_profile(0);
+    var host_cpu_known = false;
     for 0..12 |i| {
-        if contains(cpu_name, cpu_profile(i).key) {
-            host_cpu = cpu_profile(i).single;
+        let candidate = cpu_profile(i);
+        if contains(cpu_name, candidate.key) {
+            host_cpu = move candidate;
+            host_cpu_known = true;
         }
     }
     var adapter_index = gpu_index(gpu_hint);
@@ -384,15 +451,18 @@ fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, g
     }
     let cpu_util = or_zero(sample.peak_thread_pct);
     let gpu_util = or_zero(gpu_diagnosis_load(sample));
+    let pacing_fps = measured_pacing(sample, gpu_util);
     var diagnosis: []u8 = "undetermined";
-    if cpu_util >= 90.0 and gpu_util >= 90.0 {
+    if pacing_fps >= cast<f64>(recommended_fps) * pacing_tolerance {
+        diagnosis = pacing_candidate;
+    } else if cpu_util >= 90.0 and gpu_util >= 90.0 {
         diagnosis = "CPU and GPU saturation candidates";
     } else if cpu_util >= 90.0 {
         diagnosis = "CPU thread saturation candidate";
     } else if gpu_util >= 90.0 {
         diagnosis = "GPU engine saturation candidate";
     }
-    let cpu_known = baseline > 0.0 and host_cpu > 0.0 and cpu_util > 0.0 and sample.throttle_pct == 0 and sample.throttle_logical_processors == 0;
+    let cpu_known = baseline > 0.0 and host_cpu_known and cpu_util > 0.0 and sample.throttle_pct == 0 and sample.throttle_logical_processors == 0;
     let gpu_known = baseline > 0.0 and host_gpu > 0.0 and sample.gpu_samples > 0 and has_vram(sample.peak_dedicated_vram_bytes);
     var conservative_baseline = baseline;
     if conservative_baseline <= 0.0 {
@@ -406,11 +476,17 @@ fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, g
         Supplied => "user-supplied FPS",
         Default => "assumed 60 FPS",
     };
+    let working = gib(sample.peak_working_set_bytes);
+    let private_commit = gib(sample.peak_private_bytes);
+    var ram_diagnosis: []u8 = "Both tiers budget for peak Private Commit and allow headroom on peak Working Set.";
+    if private_commit >= working * 2.0 and private_commit - working >= 2.0 {
+        ram_diagnosis = ram_commit_gap;
+    }
     return Estimate {
         schema: 1,
-        minimum: tier(info, sample, 30.0 / conservative_baseline, 30, host_cpu, host_gpu, isa, 1.2, cpu_known, gpu_known),
-        recommended: tier(info, sample, 60.0 / conservative_baseline, 60, host_cpu, host_gpu, isa, 1.35, cpu_known, gpu_known),
-        fps_basis: basis, baseline_fps: baseline, bottleneck: diagnosis, vram_diagnosis: vram,
+        minimum: tier(info, sample, 30.0 / conservative_baseline, 30, host_cpu, host_gpu, isa, 1.2, cpu_known, gpu_known, pacing_fps),
+        recommended: tier(info, sample, cast<f64>(recommended_fps) / conservative_baseline, recommended_fps, host_cpu, host_gpu, isa, 1.35, cpu_known, gpu_known, pacing_fps),
+        fps_basis: basis, baseline_fps: baseline, bottleneck: diagnosis, ram_diagnosis: ram_diagnosis, vram_diagnosis: vram,
         storage_diagnosis: "capacity estimated; latency and throughput unmeasured",
         survey_month: "2026-11", survey_gpu_profiled_pct: coverage,
         limitations: "Screening estimates only. Verify settings, runtime API, CPU dispatch, sustained frame times and representative gameplay on candidate hardware. Survey figures are separate partial marginals, without a joint user coverage estimate.",

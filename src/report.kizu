@@ -182,7 +182,11 @@ fn fps_evidence(basis: []u8) -> []u8 {
 
 fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report: Estimate) -> CliError!void {
     try html.write("<section><h2>ボトルネック診断</h2><dl class='metrics four'>");
-    try metric(var html, "CPU", load_evidence(sample.peak_thread_pct, false));
+    if mem::equal_bytes(report.bottleneck, pacing_candidate) {
+        try metric(var html, "CPU", "フレーム上限／スピンウェイト候補。実機要検証");
+    } else {
+        try metric(var html, "CPU", load_evidence(sample.peak_thread_pct, false));
+    }
     try metric(var html, "GPU", load_evidence(gpu_diagnosis_load(sample), true));
     try metric(var html, "VRAM", vram_evidence(report.vram_diagnosis));
     try metric(var html, "Storage", "容量を推定。読み込み速度は未計測");
@@ -198,6 +202,8 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
     try metric(var html, "推奨", deck_evidence(report.recommended.deck_hardware_fit));
     try html.write("</dl></div></section><section><h2>計測根拠</h2><dl class='metrics evidence'><div><dt>Peak RAM <small>Working Set</small></dt><dd>");
     try html.decimal(gib(sample.peak_working_set_bytes));
+    try html.write(" GiB</dd></div><div><dt>Peak RAM <small>Private Commit</small></dt><dd>");
+    try html.decimal(gib(sample.peak_private_bytes));
     try html.write(" GiB</dd></div><div><dt>Peak VRAM <small>Dedicated</small></dt><dd>");
     if sample.peak_dedicated_vram_bytes |vram| {
         try html.decimal(gib(vram));
@@ -219,6 +225,9 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
         try html.write("未計測");
     }
     try html.write("</dd></div>");
+    if mem::equal_bytes(report.ram_diagnosis, ram_commit_gap) {
+        try metric(var html, "RAM 推定", "Private Commit のピークが Working Set を大きく上回っています。両ティアでコミットの裏付け容量を見込み、余裕率は Working Set にだけ適用します。");
+    }
     try metric(var html, "検出 API", graphics_api(info, true, "未特定"));
     try metric(var html, "ISA", isa_evidence(info));
     try html.write("<div><dt>ビルド容量</dt><dd>");

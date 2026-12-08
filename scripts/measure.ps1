@@ -71,8 +71,11 @@ $result = [ordered]@{
     gpu_samples = 0
     peak_effective_threads = 0.0
     peak_thread_pct = $null
+    peak_second_thread_pct = $null
     fps = $null
     frame_time_ms = $null
+    frame_mean_ms = $null
+    frame_relative_variance = $null
     throttle_logical_processors = $cores
     throttle_pct = $percent
     early_exit = $false
@@ -179,6 +182,7 @@ function Select-VisibleSamples {
     $result.peak_dedicated_vram_bytes = $null
     $result.peak_gpu_engine_pct = $null
     $result.peak_thread_pct = $null
+    $result.peak_second_thread_pct = $null
     $result.peak_effective_threads = 0.0
     $engineSamples.Clear()
     $adapterActivity.Clear()
@@ -206,6 +210,9 @@ function Select-VisibleSamples {
             $prior[$id] = $sample.Index
         }
         $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $sample.Effective)
+        if ($sample.SecondThread -ne $null) {
+            $result.peak_second_thread_pct = [Math]::Max([double]$result.peak_second_thread_pct, $sample.SecondThread)
+        }
         if ($sample.Thread -ne $null) {
             $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $sample.Thread)
         }
@@ -239,6 +246,7 @@ function Read-FrameTrace {
                     $streams[$key] = @{
                         Count = 0
                         Total = 0.0
+                        Squares = 0.0
                         Busy = [Collections.Generic.List[double]]::new()
                         Times = [Collections.Generic.List[double]]::new()
                     }
@@ -246,6 +254,7 @@ function Read-FrameTrace {
                 $stream = $streams[$key]
                 $stream.Count++
                 $stream.Total += $displayed
+                $stream.Squares += $displayed * $displayed
                 if ($untilExit) { $stream.Times.Add($displayed) }
                 $busy = 0.0
                 $busyValue = if ($null -ne $_.GPUBusy) { $_.GPUBusy } else { $_.MsGPUBusy }
@@ -258,7 +267,10 @@ function Read-FrameTrace {
     $best = $streams.Values | Sort-Object Count -Descending | Select-Object -First 1
     if ($best -and $best.Count -ge 10 -and $best.Total -ge 1000) {
         $result.frame_samples = $best.Count
-        $result.frame_time_ms = $best.Total / $best.Count
+        $mean = $best.Total / $best.Count
+        $result.frame_mean_ms = $mean
+        $result.frame_relative_variance = [Math]::Max(0.0, $best.Squares / $best.Count / ($mean * $mean) - 1.0)
+        $result.frame_time_ms = $mean
         if ($untilExit) {
             $best.Times.Sort()
             $result.frame_time_ms = $best.Times[[int]([Math]::Ceiling($best.Count * 0.75) - 1)]
@@ -374,6 +386,7 @@ try {
         $effective = 0.0
         $visible = @{}
         $threadPeak = $null
+        $secondThread = $null
         $dedicated = $null
         $sampleAdapters = @{}
         $rendering = $false
@@ -397,14 +410,24 @@ try {
                         $threads[$tid] = $total
                         if ($elapsed -gt 0 -and $previousThreads.ContainsKey($tid)) {
                             $util = [Math]::Min(100.0, [Math]::Max(0.0, ($total - $previousThreads[$tid]) * 100 / $elapsed))
-                            $threadPeak = [Math]::Max([double]$threadPeak, $util)
-                            $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $util)
+                            if ($null -eq $threadPeak -or $util -ge $threadPeak) {
+                                $secondThread = $threadPeak
+                                $threadPeak = $util
+                            } elseif ($null -eq $secondThread -or $util -gt $secondThread) {
+                                $secondThread = $util
+                            }
                         }
                     } catch [ComponentModel.Win32Exception] {}
                 }
             } catch [InvalidOperationException] {
             } catch [ComponentModel.Win32Exception] {
             } finally { $proc.Dispose() }
+        }
+        if ($null -ne $threadPeak) {
+            $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $threadPeak)
+        }
+        if ($null -ne $secondThread) {
+            $result.peak_second_thread_pct = [Math]::Max([double]$result.peak_second_thread_pct, $secondThread)
         }
         $previous = $current
         $previousThreads = $threads
@@ -456,7 +479,7 @@ try {
             $snapshots.Add(@{ At = $now; Index = $snapshots.Count; Visible = $visible
                 Rendering = $rendering
                 Private = $private; Working = $working; Vram = $dedicated; Gpu = $runningGpu
-                Thread = $threadPeak; Effective = $effective; Adapters = $sampleAdapters })
+                Thread = $threadPeak; SecondThread = $secondThread; Effective = $effective; Adapters = $sampleAdapters })
         }
         if ($progressPath -and $now -ge $nextLive) {
             Read-LiveFrames

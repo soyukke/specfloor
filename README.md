@@ -42,6 +42,12 @@ Read the `Output:` line for the output folder, or pass `--out-dir DIR`. `--no-op
 推定目標は 1080p の最低 30／推奨 60 FPS です。公開前に候補 PC と Steam Deck で動作を確認してください。<br>
 Estimates target 1080p at 30 FPS minimum and 60 FPS recommended. Validate on candidate PCs and Steam Deck before publishing.
 
+RAM は Working Set のピークに余裕率（最低 20%、推奨 35%）を加え、Private Commit のピークと比較します。大きい方に OS などの 2 GiB を加えて既定の容量ティアに切り上げます。Private Commit は RAM とページファイルが裏付けるコミット容量の目安です。<br>
+RAM sizing takes the larger of peak Working Set with headroom (20% Minimum, 35% Recommended) and peak Private Commit, adds 2 GiB for the OS and background use, and rounds up to a standard tier. Private Commit indicates the demand for backing from RAM and the page file.
+
+最忙スレッドが 95% 以上でも、GPU に余力があり、実測フレーム間隔の標準偏差が平均の 10% 以下で目標 FPS を満たす場合は、CPU 要求を計測ホストの性能以内に収めます。平均 FPS で 1% の許容差を設けています。旧形式の固定時間計測では、30／60／120 FPS の近傍をフレーム上限の手がかりにします。<br>
+With a busiest thread at 95% or higher, GPU headroom and stable measured frame intervals can bound CPU requirements by the measurement host. Stability requires a standard deviation within 10% of the mean and a measured rate within 1% of the tier target or higher. Older fixed-duration captures use proximity to 30, 60, or 120 FPS as evidence of a possible cap.
+
 ## ソースからビルド＆検証 / Build and verify
 
 ~~~sh

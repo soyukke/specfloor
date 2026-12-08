@@ -120,6 +120,70 @@ with tempfile.TemporaryDirectory() as temp:
     path.write_text(json.dumps(no_gpu))
     cpu_only = json.loads(run("estimate", build, path))
     assert cpu_only["baseline_fps"] == 0 and cpu_only["minimum"]["gpu"] == "Needs validation"
+    gib = 1024 ** 3
+    dx12 = root / "dx12.inspection.json"
+    dx12.write_text(json.dumps({**inspected, "d3d11": False, "d3d12": True, "vulkan": False}))
+
+    def estimate_case(overrides, *args, inspection=build, **extra):
+        path.write_text(json.dumps({**sample, **overrides, **extra}))
+        return json.loads(run("estimate", inspection, path, *args))
+
+    def ram_tiers(result):
+        return tuple(result[tier]["ram_gib"] for tier in ("minimum", "recommended"))
+
+    light = estimate_case(dict(peak_working_set_bytes=gib, peak_private_bytes=round(1.3 * gib),
+                               fps=60, peak_thread_pct=35, peak_effective_threads=0.7))
+    assert ram_tiers(light) == (4, 4), light
+    medium = estimate_case(dict(fps=60))
+    assert ram_tiers(medium) == (6, 8), medium
+    resident = estimate_case(dict(peak_working_set_bytes=13 * gib, peak_private_bytes=6 * gib))
+    assert ram_tiers(resident) == (24, 24), resident
+    committed = dict(peak_working_set_bytes=round(1.11 * gib), peak_private_bytes=round(12.01 * gib),
+                     peak_dedicated_vram_bytes=round(4.54 * gib), peak_gpu_engine_pct=58,
+                     gpu_engine_p75_pct=57, gpu_busy_p75_ms=11.10, gpu_busy_p90_ms=11.23,
+                     peak_effective_threads=2.35, peak_thread_pct=97.4, fps=60.005,
+                     frame_time_ms=1000 / 60.005, frame_samples=1500)
+    capped_output = root / "capped"
+    cap = estimate_case(committed, "--report-dir", capped_output, inspection=dx12)
+    host = sample["cpu"]
+    pacing = "Frame cap or spin-wait candidate"
+    saturation = "CPU thread saturation candidate"
+    assert ram_tiers(cap) == (16, 16), cap
+    assert "Private Commit substantially exceeds" in cap["ram_diagnosis"], cap
+    assert cap["minimum"]["api"] == "DirectX 12 (import)", cap
+    assert cap["recommended"]["cpu"] == host and pacing in cap["bottleneck"], cap
+    capped_html = (capped_output / "specfloor-report.html").read_text(encoding="utf-8")
+    assert "Private Commit のピークが Working Set を大きく上回っています" in capped_html
+    assert "フレーム上限／スピンウェイト候補" in capped_html and "単一スレッドの飽和候補" not in capped_html
+
+    for rate in (59.94, 60, 120):
+        steady = estimate_case(committed, fps=rate, frame_time_ms=1000 / rate, frame_mean_ms=1000 / rate,
+                               frame_relative_variance=0.0025, peak_second_thread_pct=50,
+                               gpu_busy_p90_ms=1000 / rate * 0.65)
+        assert steady["recommended"]["cpu"] != "Needs validation" and pacing in steady["bottleneck"], steady
+    for evidence in (
+        dict(fps=38, frame_time_ms=1000 / 38, frame_mean_ms=1000 / 38, frame_relative_variance=0.16),
+        dict(fps=55, frame_time_ms=1000 / 55, frame_mean_ms=1000 / 55, frame_relative_variance=0.0025),
+        dict(frame_mean_ms=1000 / 60, frame_relative_variance=0.08),
+        dict(frame_mean_ms=25, frame_relative_variance=0.0025, sampling_start_seconds=8),
+        dict(frame_mean_ms=1000 / 60, frame_relative_variance=0.0025, peak_second_thread_pct=96),
+        dict(frame_samples=None),
+        dict(gpu_busy_p90_ms=16.5),
+    ):
+        stalled = estimate_case(committed, **evidence)
+        assert stalled["recommended"]["cpu"] == "Needs validation" and stalled["bottleneck"] == saturation, stalled
+    thirty = estimate_case(committed, fps=30.0, frame_time_ms=1000 / 30)
+    assert thirty["minimum"]["cpu"] == host and thirty["recommended"]["cpu"] == "Needs validation", thirty
+    assert thirty["bottleneck"] == saturation, thirty
+    assumed = estimate_case(committed, "--assume-fps", "60", fps=None)
+    assert assumed["recommended"]["cpu"] == "Needs validation" and assumed["bottleneck"] == saturation, assumed
+    frames_file.write_text("16.6667\n" * 120)
+    steady = estimate_case(committed, "--frame-times", frames_file, fps=None, frame_samples=None)
+    assert steady["recommended"]["cpu"] == host and pacing in steady["bottleneck"], steady
+    frames_file.write_text("10\n23.3333\n" * 60)
+    uneven = estimate_case(committed, "--frame-times", frames_file)
+    assert uneven["recommended"]["cpu"] == "Needs validation" and uneven["bottleneck"] == saturation, uneven
+
     if sys.platform == "win32":
         fixture = root / "visible-cpu-only.exe"
         compiler = root / "fixture.ps1"
