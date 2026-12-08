@@ -1,0 +1,162 @@
+import std::array;
+import std::float;
+import std::fs;
+import std::io;
+import std::json;
+import std::mem;
+import std::path;
+import std::process;
+import std::string;
+
+fn add_option(var options: array::Array<string::String>, key: []u8, value: []u8) -> CliError!void {
+    let alloc = mem::page_allocator();
+    let name = try string::from_bytes_alloc(alloc, key);
+    try options.append_alloc(alloc, move name);
+    let argument = try string::from_bytes_alloc(alloc, value);
+    try options.append_alloc(alloc, move argument);
+    return;
+}
+
+fn run_game(argc: i64) -> CliError!process::ExitStatus {
+    if argc < 2 {
+        return try usage("Usage: specfloor run <Game.exe> [--warmup 10] [--duration 30] [--fps N] [--throttle-cpu-cores N] [--throttle-cpu-pct N] [--out-dir DIR] [--no-open] [--gpu MODEL]");
+    }
+    if !windows() {
+        return try usage("run requires an interactive Windows desktop.");
+    }
+    let alloc = mem::page_allocator();
+    let system = io::blocking();
+    let target = try process::arg(1);
+    if !ends(target, ".exe") {
+        return try usage("Expected a game executable (.exe).");
+    }
+    var options = array::new_alloc<string::String>(alloc);
+    defer options.deinit(alloc);
+    var fps = 0.0;
+    var output: []u8 = "";
+    var gpu: []u8 = "";
+    var warmup: []u8 = "10";
+    var duration: []u8 = "30";
+    var no_open = false;
+    var index = 2;
+    while index < argc {
+        let key = try process::arg(index);
+        index = index + 1;
+        if mem::equal_bytes(key, "--no-open") {
+            no_open = true;
+            continue;
+        }
+        if index == argc {
+            return try usage("Missing value for run option.");
+        }
+        let value = try process::arg(index);
+        index = index + 1;
+        if mem::equal_bytes(key, "--warmup") {
+            warmup = value;
+        } else if mem::equal_bytes(key, "--duration") {
+            duration = value;
+        } else if mem::equal_bytes(key, "--out-dir") {
+            output = value;
+        } else if mem::equal_bytes(key, "--gpu") {
+            gpu = value;
+        } else if mem::equal_bytes(key, "--fps") {
+            fps = try parse_fps(value);
+            if fps == 0.0 {
+                return try usage("Expected FPS between 1 and 1000.");
+            }
+        } else if mem::equal_bytes(key, "--throttle-cpu-cores") or mem::equal_bytes(key, "--throttle-cpu-pct") {
+            try add_option(var options, key, value);
+        } else {
+            return try usage("Unrecognized run option.");
+        }
+    }
+    let absolute = try fs::real_path_alloc(system, alloc, target);
+    defer absolute.deinit(alloc);
+    let image = absolute.as_bytes();
+    let info = try inspect(path::dirname(image));
+    try add_option(var options, "--exe", image);
+    try add_option(var options, "--warmup", warmup);
+    try add_option(var options, "--duration", duration);
+    try add_option(var options, "--etw", "auto");
+    let helper = try helper_path("measure.ps1");
+    defer helper.deinit(alloc);
+    let payload = try option_payload(options);
+    defer payload.deinit(alloc);
+    let script = helper.as_bytes();
+    let arguments = payload.as_bytes();
+    var stdout = string::new_alloc(alloc);
+    defer stdout.deinit(alloc);
+    try io::write_stderr_line(system, "ゲームをプレイしてください。計測終了時に起動したゲームを閉じます。 / Play the game now. It closes when capture ends.");
+    let code = try process::spawn_output8_alloc(alloc, var stdout, 8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, arguments);
+    if code != 0 {
+        return try usage("Measurement failed. Run from the Windows desktop and check the game launch.");
+    }
+    let bytes = stdout.as_bytes();
+    let sample = try json::decode_ignore_unknown_alloc<Measurement>(alloc, bytes);
+    defer sample.deinit(alloc);
+    var basis = FpsSource::Etw;
+    if or_zero(sample.fps) <= 0.0 and fps == 0.0 {
+        try io::write_stdout_line(system, "計測中の体感 FPS を入力（Enter で 60） / Enter your observed FPS");
+        var line = [64]u8{};
+        let buffer = line.as_mut_bytes();
+        let length = try io::read_stdin_some(system, var buffer);
+        var end = 0;
+        while end < length and buffer[end] != 10 and buffer[end] != 13 {
+            end = end + 1;
+        }
+        if end > 0 {
+            fps = try parse_fps(buffer[0..end]);
+            if fps == 0.0 {
+                return try usage("Expected FPS between 1 and 1000.");
+            }
+        }
+        basis = FpsSource::Observed;
+        if fps == 0.0 {
+            fps = 60.0;
+            basis = FpsSource::Default;
+        }
+    } else if or_zero(sample.fps) <= 0.0 {
+        basis = FpsSource::Supplied;
+    }
+    let report = estimate_with_basis(info, sample, fps, gpu, 0, basis);
+    var generated = new_text();
+    defer generated.deinit();
+    if mem::len(output) == 0 {
+        try generated.write("specfloor-results-");
+        try generated.write_i64(process::unix_millis());
+    } else {
+        try generated.write(output);
+    }
+    let destination = generated.bytes.as_bytes();
+    try export_report(destination, info, sample, report);
+    try io::write_stdout(system, "Output: ");
+    try io::write_stdout_line(system, destination);
+    if !no_open {
+        let file = try path::join_alloc(alloc, destination, "specfloor-report.html");
+        defer file.deinit(alloc);
+        let file_name = file.as_bytes();
+        let full = try fs::real_path_alloc(system, alloc, file_name);
+        defer full.deinit(alloc);
+        let full_name = full.as_bytes();
+        let browser = try helper_path("open-report.ps1");
+        defer browser.deinit(alloc);
+        let browser_script = browser.as_bytes();
+        let encoded = try encode_base64(full_name, alloc);
+        defer encoded.deinit(alloc);
+        let encoded_path = encoded.as_bytes();
+        let opened = try process::spawn_wait8(8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", browser_script, encoded_path);
+        if opened != 0 {
+            try io::write_stderr_line(system, "Open specfloor-report.html from the output directory.");
+        }
+    }
+    return process::ExitStatus::Success;
+}
+
+fn parse_fps(value: []u8) -> CliError!f64 {
+    if try float::parse(mem::page_allocator(), value) |fps| {
+        if fps >= 1.0 and fps <= 1000.0 {
+            return fps;
+        }
+    }
+    return 0.0;
+}

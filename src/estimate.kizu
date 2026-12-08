@@ -15,6 +15,10 @@ pub struct Measurement{
     pub peak_working_set_bytes: i64,
     pub peak_dedicated_vram_bytes: ?i64,
     pub peak_gpu_engine_pct: ?f64,
+    pub gpu_engine_p75_pct: ?f64,
+    pub gpu_busy_p75_ms: ?f64,
+    pub gpu_busy_p90_ms: ?f64,
+    pub active_gpu: ?string::String,
     pub gpu_samples: i64,
     pub peak_effective_threads: f64,
     pub peak_thread_pct: ?f64,
@@ -29,6 +33,9 @@ pub struct Measurement{
 fn (move self: Measurement) deinit(allocator: Allocator) -> void {
     self.cpu.deinit(allocator);
     self.gpus.deinit(allocator);
+    if self.active_gpu |adapter| {
+        adapter.deinit(allocator);
+    }
     self.os.deinit(allocator);
     return;
 }
@@ -80,6 +87,8 @@ pub struct Estimate{
     pub limitations: []u8,
 }
 
+const gpu_count = 20;
+
 fn gpu_profile(index: i64) -> Gpu {
     return match index {
         0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0 },
@@ -97,7 +106,11 @@ fn gpu_profile(index: i64) -> Gpu {
         12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73 },
         13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91 },
         14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84 },
-        _ => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71 },
+        15 => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71 },
+        16 => Gpu { name: "GeForce GTS 450", key: "gts 450", score: 5.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0 },
+        17 => Gpu { name: "GeForce GTX 660", key: "gtx 660", score: 14.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0 },
+        18 => Gpu { name: "GeForce GTX 960", key: "gtx 960", score: 24.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0 },
+        _ => Gpu { name: "GeForce GTX 1050", key: "gtx 1050", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0 },
     };
 }
 
@@ -188,6 +201,32 @@ fn core_share(cores: i64) -> ?f64 {
     return passing;
 }
 
+fn gpu_score_need(sample: Measurement, ratio: f64, fps: i64, host: f64, fallback_margin: f64) -> f64 {
+    let peak = or_zero(sample.peak_gpu_engine_pct);
+    var sustained = peak;
+    var sustained_known = false;
+    if sample.gpu_engine_p75_pct |measured| {
+        sustained = measured;
+        sustained_known = true;
+    }
+    var busy = or_zero(sample.gpu_busy_p90_ms);
+    if fps < 60 and or_zero(sample.gpu_busy_p75_ms) > 0.0 {
+        busy = or_zero(sample.gpu_busy_p75_ms);
+    }
+    if busy <= 0.0 {
+        return host * ratio * fallback_margin * sustained / 100.0;
+    }
+    let frame_margin = if fps >= 60 { 1.2 } else { 1.1 };
+    let frame_need = host * busy * cast<f64>(fps) * frame_margin / 1000.0;
+    if sustained_known and sustained <= 25.0 and peak > 0.0 and peak <= 50.0 {
+        let occupancy_bound = host * ratio * frame_margin * peak / 100.0;
+        if occupancy_bound < frame_need {
+            return occupancy_bound;
+        }
+    }
+    return frame_need;
+}
+
 fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f64,
     host_gpu: f64, isa: i64, margin: f64, cpu_known: bool, gpu_known: bool) -> Tier {
     var ram = gib(sample.peak_working_set_bytes);
@@ -215,16 +254,18 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f
             }
         }
     }
-    let gpu_need = host_gpu * ratio * margin * (or_zero(sample.peak_gpu_engine_pct)) / 100.0;
+    let gpu_need = gpu_score_need(sample, ratio, fps, host_gpu, margin);
     var gpu: []u8 = "Needs validation";
     var share: ?f64 = null;
     if gpu_known {
         var sum = 0.0;
-        for 0..16 |i| {
+        var lowest = 1000000.0;
+        for 0..gpu_count |i| {
             let card = gpu_profile(i);
             if gpu_fits(card, gpu_need, video_need, info) {
-                if mem::equal_bytes(gpu, "Needs validation") {
+                if card.score < lowest {
                     gpu = card.name;
+                    lowest = card.score;
                 }
                 sum = sum + card.share;
             }
@@ -256,7 +297,7 @@ fn gpu_index(adapter: []u8) -> i64 {
         return -1;
     }
     var index = -1;
-    for 0..16 |i| {
+    for 0..gpu_count |i| {
         let card = gpu_profile(i);
         if ends(adapter, card.key) {
             index = i;
@@ -266,6 +307,18 @@ fn gpu_index(adapter: []u8) -> i64 {
 }
 
 fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []u8, isa: i64) -> Estimate {
+    return estimate_with_basis(info, sample, assume_fps, gpu_hint, isa, FpsSource::CaptureRecord);
+}
+
+enum FpsSource {
+    CaptureRecord,
+    Etw,
+    Observed,
+    Supplied,
+    Default,
+}
+
+fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []u8, isa: i64, source: FpsSource) -> Estimate {
     let cpu_name = sample.cpu.as_bytes();
     var host_cpu = 0.0;
     for 0..12 |i| {
@@ -274,7 +327,13 @@ fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []
         }
     }
     var adapter_index = gpu_index(gpu_hint);
-    if mem::len(gpu_hint) == 0 and sample.gpus.len() == 1 {
+    if mem::len(gpu_hint) == 0 {
+        if sample.active_gpu |active| {
+            let name = active.as_bytes();
+            adapter_index = gpu_index(name);
+        }
+    }
+    if mem::len(gpu_hint) == 0 and adapter_index < 0 and sample.gpus.len() == 1 {
         if sample.gpus.at(0) |adapter| {
             let name = adapter.as_bytes();
             adapter_index = gpu_index(name);
@@ -295,7 +354,7 @@ fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []
         }
     }
     var coverage = 0.0;
-    for 0..16 |i| {
+    for 0..gpu_count |i| {
         coverage = coverage + gpu_profile(i).share;
     }
     var baseline = assume_fps;
@@ -316,13 +375,20 @@ fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []
     } else if gpu_util >= 90.0 {
         diagnosis = "GPU engine saturation candidate";
     }
-    let cpu_known = baseline > 0.0 and host_cpu > 0.0 and cpu_util > 0.0;
+    let cpu_known = baseline > 0.0 and host_cpu > 0.0 and cpu_util > 0.0 and sample.throttle_pct == 0 and sample.throttle_logical_processors == 0;
     let gpu_known = baseline > 0.0 and host_gpu > 0.0 and sample.gpu_samples > 0 and has_vram(sample.peak_dedicated_vram_bytes);
     var conservative_baseline = baseline;
     if conservative_baseline <= 0.0 {
         conservative_baseline = 60.0;
         basis = "unavailable; CPU and GPU candidates suppressed";
     }
+    basis = match source {
+        CaptureRecord => basis,
+        Etw => "ETW displayed frames",
+        Observed => "user-observed FPS",
+        Supplied => "user-supplied FPS",
+        Default => "assumed 60 FPS",
+    };
     return Estimate {
         schema: 1,
         minimum: tier(info, sample, 30.0 / conservative_baseline, 30, host_cpu, host_gpu, isa, 1.2, cpu_known, gpu_known),

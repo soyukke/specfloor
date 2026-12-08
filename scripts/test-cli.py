@@ -87,4 +87,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert measured["fps_basis"] == "reported frame measurement" and measured["baseline_fps"] > 58
     invalid = subprocess.run([cli, "estimate", build, path, "--assume-fps", "0"], capture_output=True)
     assert invalid.returncode != 0
+    path.write_text(json.dumps({**sample, "gpu_busy_p90_ms": 0.9, "fps": 120.0,
+                                "gpus": ["NVIDIA GeForce RTX 4070 Ti SUPER", "AMD Radeon Graphics"],
+                                "active_gpu": "NVIDIA GeForce RTX 4070 Ti SUPER"}))
+    output = root / "reports" / "new build"
+    run("estimate", build, path, "--report-dir", output)
+    assert sorted(p.name for p in output.iterdir()) == [
+        "specfloor-report.html", "specfloor-result.json", "steam-requirements.txt",
+    ]
+    bundle = json.loads((output / "specfloor-result.json").read_text())
+    assert bundle["estimate"]["minimum"]["gpu"] == "GeForce GTX 660"
+    assert bundle["measurement"]["gpu_busy_p90_ms"] == 0.9
+    html = (output / "specfloor-report.html").read_text()
+    assert html.count("<pre>") == 4 and "default-src &#39;none&#39;" in html
+    assert "<!--" not in html and "http://" not in html and "https://" not in html
+    assert "6 GB RAM" in html
+    steam = (output / "steam-requirements.txt").read_text()
+    assert "\nMinimum\nOS:" in steam
+    path.write_text(json.dumps({**sample, "gpu_busy_p90_ms": 5.0, "fps": 120.0,
+                               "gpu_engine_p75_pct": 10.0, "peak_gpu_engine_pct": 12.0}))
+    quiet = json.loads(run("estimate", build, path))
+    assert quiet["minimum"]["gpu"] == "GeForce GTX 660", quiet
+    path.write_text(json.dumps({**sample, "gpu_busy_p75_ms": 0.9, "gpu_busy_p90_ms": 5.0, "fps": 120.0}))
+    percentiles = json.loads(run("estimate", build, path))
+    assert percentiles["minimum"]["gpu"] == "GeForce GTX 660", percentiles
+    assert percentiles["recommended"]["gpu"] == "GeForce RTX 2060", percentiles
+    repeated = subprocess.run([cli, "estimate", build, path, "--report-dir", output], capture_output=True)
+    assert repeated.returncode != 0 and (output / "steam-requirements.txt").read_text() == steam
+    assert not (output / ".specfloor-writing").exists()
 print("CLI integration passed")

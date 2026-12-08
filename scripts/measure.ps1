@@ -10,7 +10,7 @@ $options = @{}
 if ($args.Count % 2) { throw 'Expected option/value pairs' }
 for ($i = 0; $i -lt $args.Count; $i += 2) {
     $key = $args[$i]
-    if ($key -notin @('--exe','--pid','--duration','--throttle-cpu-cores','--throttle-cpu-pct','--warmup','--output') -or $options.ContainsKey($key)) {
+    if ($key -notin @('--exe','--pid','--duration','--throttle-cpu-cores','--throttle-cpu-pct','--warmup','--output','--etw') -or $options.ContainsKey($key)) {
         throw "Unknown or duplicate option $key"
     }
     $options[$key] = $args[$i+1]
@@ -47,6 +47,10 @@ $result = [ordered]@{
     peak_working_set_bytes = 0L
     peak_dedicated_vram_bytes = $null
     peak_gpu_engine_pct = $null
+    gpu_engine_p75_pct = $null
+    gpu_busy_p75_ms = $null
+    gpu_busy_p90_ms = $null
+    active_gpu = $null
     gpu_samples = 0
     peak_effective_threads = 0.0
     peak_thread_pct = $null
@@ -65,6 +69,58 @@ $previousThreads = @{}
 $clock = [Diagnostics.Stopwatch]::new()
 $last = 0.0
 $started = $false
+$engineSamples = [Collections.Generic.List[double]]::new()
+$adapterActivity = @{}
+$tracePids = [Collections.Generic.HashSet[int]]::new()
+$trace = $null
+$traceSession = $null
+$traceDir = $null
+$traceCsv = $null
+$presentMon = Join-Path $PSScriptRoot 'PresentMon.exe'
+$system = [Environment]::SystemDirectory
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+$canTrace = $options['--etw'] -eq 'auto' -and
+    $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and
+    (Test-Path -LiteralPath $presentMon -PathType Leaf)
+
+function Read-FrameTrace {
+    if (!$traceCsv -or !(Test-Path -LiteralPath $traceCsv -PathType Leaf)) { return }
+    $streams = @{}
+    Import-Csv -LiteralPath $traceCsv | ForEach-Object {
+        if ($_.ProcessID -match '^\d+$' -and $tracePids.Contains([int]$_.ProcessID)) {
+            $displayed = 0.0
+            $culture = [Globalization.CultureInfo]::InvariantCulture
+            $style = [Globalization.NumberStyles]::Float
+            if ([double]::TryParse($_.DisplayedTime, $style, $culture, [ref]$displayed) -and $displayed -gt 0) {
+                $key = "$($_.ProcessID)/$($_.SwapChainAddress)"
+                if (!$streams.ContainsKey($key)) {
+                    $streams[$key] = @{
+                        Count = 0
+                        Total = 0.0
+                        Busy = [Collections.Generic.List[double]]::new()
+                    }
+                }
+                $stream = $streams[$key]
+                $stream.Count++
+                $stream.Total += $displayed
+                $busy = 0.0
+                if ([double]::TryParse($_.GPUBusy, $style, $culture, [ref]$busy) -and $busy -gt 0) {
+                    $stream.Busy.Add($busy)
+                }
+            }
+        }
+    }
+    $best = $streams.Values | Sort-Object Count -Descending | Select-Object -First 1
+    if ($best -and $best.Count -ge 10 -and $best.Total -ge 1000) {
+        $result.frame_time_ms = $best.Total / $best.Count
+        $result.fps = 1000.0 / $result.frame_time_ms
+        if ($best.Busy.Count -ge 10 -and $best.Busy.Count -ge $best.Count * 0.75) {
+            $best.Busy.Sort()
+            $result.gpu_busy_p75_ms = $best.Busy[[int]([Math]::Ceiling($best.Busy.Count * 0.75) - 1)]
+            $result.gpu_busy_p90_ms = $best.Busy[[int]([Math]::Ceiling($best.Busy.Count * 0.9) - 1)]
+        }
+    }
+}
 try {
     if ($encodedInvocation) {
         $hostProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
@@ -111,7 +167,33 @@ try {
         if (!$members.Count) { $result.early_exit = $true; break }
         $now = $clock.Elapsed.TotalSeconds
         if ($now -lt $warmup) { Start-Sleep -Milliseconds 200; continue }
-        if (!$started) { $started = $true; $result.seconds = $now }
+        if (!$started) {
+            $started = $true
+            $result.seconds = $now
+            if ($canTrace) {
+                try {
+                    $traceSession = 'specfloor-' + [Guid]::NewGuid().ToString('N')
+                    $traceDir = Join-Path ([IO.Path]::GetTempPath()) $traceSession
+                    [void][IO.Directory]::CreateDirectory($traceDir)
+                    $traceCsv = Join-Path $traceDir 'frames.csv'
+                    $arguments = @('--session_name', $traceSession, '--timed', $duration, '--terminate_after_timed',
+                        '--v2_metrics', '--no_track_input', '--no_console_stats', '--output_file', ('"' + $traceCsv + '"'))
+                    $capture = @{
+                        FilePath = $presentMon
+                        ArgumentList = $arguments
+                        WindowStyle = 'Hidden'
+                        RedirectStandardOutput = (Join-Path $traceDir 'stdout')
+                        RedirectStandardError = (Join-Path $traceDir 'stderr')
+                        PassThru = $true
+                    }
+                    $trace = Start-Process @capture
+                    $null = $trace.Handle
+                } catch {
+                    [Console]::Error.WriteLine("ETW capture unavailable: $($_.Exception.Message)")
+                }
+            }
+        }
+        foreach ($member in $members) { [void]$tracePids.Add($member) }
         $elapsed = $now - $last
         $last = $now
         $current = @{}
@@ -169,18 +251,53 @@ try {
             if ($engine.Count) {
                 $busiest = 0.0
                 foreach ($group in ($engine | Group-Object { $_.Name -replace '^pid_\d+_','' })) {
-                    $busiest = [Math]::Max($busiest, ($group.Group | Measure-Object UtilizationPercentage -Sum).Sum)
+                    $utilization = ($group.Group | Measure-Object UtilizationPercentage -Sum).Sum
+                    $busiest = [Math]::Max($busiest, $utilization)
+                    if ($group.Name -match '^(luid_0x[0-9a-f]+_0x[0-9a-f]+)_') {
+                        $luid = $Matches[1]
+                        $adapterActivity[$luid] += $utilization
+                    }
                 }
                 $result.peak_gpu_engine_pct = [Math]::Max([double]$result.peak_gpu_engine_pct, [Math]::Min(100.0,$busiest))
                 $result.gpu_samples++
+                $engineSamples.Add([Math]::Min(100.0, $busiest))
             }
         } catch [Microsoft.Management.Infrastructure.CimException] {}
         Start-Sleep -Milliseconds 300
     }
     if ($started) { $result.seconds = [Math]::Round($clock.Elapsed.TotalSeconds - $result.seconds, 3) }
     if (!$result.samples) { throw 'No process samples collected. Run in the interactive session and check the game launch.' }
+    if ($engineSamples.Count -ge 4) {
+        $engineSamples.Sort()
+        $result.gpu_engine_p75_pct = $engineSamples[[int]([Math]::Ceiling($engineSamples.Count * 0.75) - 1)]
+    }
+    if ($adapterActivity.Count) {
+        $orderedAdapters = @($adapterActivity.GetEnumerator() | Sort-Object Value -Descending)
+        if ($orderedAdapters[0].Value -gt 0 -and ($orderedAdapters.Count -eq 1 -or
+            $orderedAdapters[0].Value -gt 4 * $orderedAdapters[1].Value)) {
+            $luid = $orderedAdapters[0].Key.Split('_')
+            $result.active_gpu = [SpecfloorJob]::AdapterName([Convert]::ToUInt32($luid[1], 16), [Convert]::ToUInt32($luid[2], 16))
+        }
+    }
+    if ($trace) {
+        try {
+            if ($trace.WaitForExit(3500)) { Read-FrameTrace }
+        } catch { [Console]::Error.WriteLine('ETW frame data unavailable') }
+    }
 } finally {
     if ($job) { $job.Dispose() }
+    if ($trace) {
+        try {
+            if (!$trace.HasExited) {
+                $trace.Kill()
+                [void]$trace.WaitForExit(3000)
+            }
+        } finally { $trace.Dispose() }
+    }
+    if ($traceSession) {
+        & (Join-Path $system 'logman.exe') stop $traceSession -ets 2>$null | Out-Null
+    }
+    if ($traceDir) { Remove-Item -LiteralPath $traceDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($owner) { $owner.Dispose() }
 }
 $json = $result | ConvertTo-Json -Depth 4 -Compress
