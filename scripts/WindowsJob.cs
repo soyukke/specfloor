@@ -12,6 +12,11 @@ public sealed class SpecfloorHandle : SafeHandleZeroOrMinusOneIsInvalid {
 }
 
 public static class SpecfloorJob {
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+
+    public static bool Visible(IntPtr window) {
+        return window != IntPtr.Zero && !IsIconic(window);
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct AdapterDescription {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Name;
         public uint Vendor, Device, Subsystem, Revision;

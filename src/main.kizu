@@ -97,22 +97,36 @@ fn measure() -> CliError!process::ExitStatus {
     }
     let allocator = mem::page_allocator();
     let argc = process::arg_count();
-    if argc < 3 or argc % 2 == 0 or argc > 15 {
-        return try usage("Usage: specfloor measure --exe PATH [--pid PID] [--duration SECONDS] [--warmup SECONDS] [--throttle-cpu-cores LOGICAL_CPUS] [--throttle-cpu-pct PERCENT] [--output FILE]");
+    if argc < 3 or argc > 18 {
+        return try usage("Usage: specfloor measure --exe PATH [--pid PID] [--duration SECONDS | --until-exit [--max-duration SECONDS]] [--warmup SECONDS] [--throttle-cpu-cores LOGICAL_CPUS] [--throttle-cpu-pct PERCENT] [--output FILE]");
     }
     let helper = try helper_path("measure.ps1");
     defer helper.deinit(allocator);
     var options = array::new_alloc<string::String>(allocator);
     defer options.deinit(allocator);
-    for 1..argc |i| {
-        let argument = try string::from_bytes_alloc(allocator, try process::arg(i));
-        try options.append_alloc(allocator, move argument);
+    var i = 1;
+    while i < argc {
+        let key = try process::arg(i);
+        i = i + 1;
+        if mem::equal_bytes(key, "--until-exit") {
+            try add_option(var options, key, "true");
+            try add_option(var options, "--etw", "auto");
+        } else {
+            if i == argc {
+                return try usage("Missing value for measure option.");
+            }
+            try add_option(var options, key, try process::arg(i));
+            i = i + 1;
+        }
     }
     let payload = try option_payload(options);
     defer payload.deinit(allocator);
     let script_path = helper.as_bytes();
     let options_text = payload.as_bytes();
     let code = try process::spawn_wait8(8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_path, options_text);
+    if code == 4 {
+        return try usage("Too few visible samples. Play for a few seconds with the game window visible.");
+    }
     if code != 0 {
         return process::ExitStatus::Failure;
     }

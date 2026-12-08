@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert html.count("<pre>") == 4 and "default-src &#39;none&#39;" in html
     assert "<!--" not in html and "http://" not in html and "https://" not in html
     assert "6 GB RAM" in html
-    assert "[Tested Windows version]" in html and "Replace bracketed fields" in html
+    assert "[Tested Windows version]" in html and "Steamworks に貼り付けた後、[ ] の欄を実機で確認した内容に置き換えてください。" in html
     steam = (output / "steam-requirements.txt").read_text()
     assert "\nMinimum\nOS:" in steam
     path.write_text(json.dumps({**sample, "gpu_busy_p90_ms": 5.0, "fps": 120.0,

@@ -183,7 +183,7 @@ fn fps_evidence(basis: []u8) -> []u8 {
 fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report: Estimate) -> CliError!void {
     try html.write("<section><h2>ボトルネック診断</h2><dl class='metrics four'>");
     try metric(var html, "CPU", load_evidence(sample.peak_thread_pct, false));
-    try metric(var html, "GPU", load_evidence(sample.peak_gpu_engine_pct, true));
+    try metric(var html, "GPU", load_evidence(gpu_diagnosis_load(sample), true));
     try metric(var html, "VRAM", vram_evidence(report.vram_diagnosis));
     try metric(var html, "Storage", "容量を推定。読み込み速度は未計測");
     try html.write("</dl></section><section class='side'><div><h2>Steam Hardware Survey</h2><p>");
@@ -207,6 +207,11 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
     }
     try html.write("</dd></div><div><dt>FPS <small>");
     try html.escape(fps_evidence(report.fps_basis));
+    if sample.sampling_start_seconds |start| {
+        if start >= 0.0 and mem::equal_bytes(report.fps_basis, "ETW displayed frames") {
+            try html.write(" · 表示間隔 P75");
+        }
+    }
     try html.write("</small></dt><dd>");
     if report.baseline_fps > 0.0 {
         try html.decimal(report.baseline_fps);
@@ -365,7 +370,7 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line("<body><main>");
     try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1>Steam ストア動作環境</h1><p>1080p · 最低 30 FPS ／ 推奨 60 FPS</p></header>");
     try html.write_line("<section class='store' aria-label='ストア欄のコピー'>");
-    try html.write_line("<p id='store-note' class='store-note'>[ ] 内は実機で確認した内容に置き換えてください。</p>");
+    try html.write_line("<p class='store-note'>Steamworks に貼り付けた後、[ ] の欄を実機で確認した内容に置き換えてください。</p>");
     try html.write_line("<div class='tabs' role='tablist' aria-label='ストア欄の言語'>");
     try html.write_line("<button type='button' id='lang-ja' role='tab' aria-selected='true' aria-controls='ja'>日本語</button>");
     try html.write_line("<button type='button' id='lang-en' role='tab' aria-selected='false' aria-controls='en' tabindex='-1' lang='en'>English</button>");
@@ -388,9 +393,6 @@ fn report_tail(var html: Text) -> CliError!void {
     try html.write_line("  for (const copy of document.querySelectorAll('.copy')) resetCopy(copy);");
     try html.write_line("  statusLine.textContent = '';");
     try html.write_line("  statusLine.lang = tab.id.slice(-2);");
-    try html.write_line("  const note = document.getElementById('store-note');");
-    try html.write_line("  note.lang = statusLine.lang;");
-    try html.write_line("  note.textContent = note.lang === 'en' ? 'Replace bracketed fields with values verified on a test PC.' : '[ ] 内は実機で確認した内容に置き換えてください。';");
     try html.write_line("}");
     try html.write_line("for (const tab of tabs) {");
     try html.write_line("  tab.addEventListener('click', () => activate(tab));");
