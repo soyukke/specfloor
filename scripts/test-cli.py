@@ -9,7 +9,7 @@ import tempfile
 cli = Path(sys.argv[1]).resolve()
 
 def run(*args):
-    return subprocess.run([cli, *args], text=True, capture_output=True, check=True).stdout
+    return subprocess.run([cli, *args], encoding="utf-8", capture_output=True, check=True, timeout=45).stdout
 
 def pe(wide):
     data = bytearray(1024)
@@ -116,6 +116,44 @@ with tempfile.TemporaryDirectory() as temp:
     repeated = subprocess.run([cli, "estimate", build, path, "--report-dir", output], capture_output=True)
     assert repeated.returncode != 0 and (output / "steam-requirements.txt").read_text() == steam
     assert not (output / ".specfloor-writing").exists()
+    no_gpu = {**sample, "gpu_samples": 0, "peak_gpu_engine_pct": None, "peak_dedicated_vram_bytes": None}
+    path.write_text(json.dumps(no_gpu))
+    cpu_only = json.loads(run("estimate", build, path))
+    assert cpu_only["baseline_fps"] == 0 and cpu_only["minimum"]["gpu"] == "Needs validation"
+    if sys.platform == "win32":
+        fixture = root / "visible-cpu-only.exe"
+        compiler = root / "fixture.ps1"
+        compiler.write_text("""
+param([string]$Output)
+$ErrorActionPreference = 'Stop'
+Add-Type -OutputAssembly $Output -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+public static class Fixture {
+    [STAThread]
+    public static void Main() {
+        using (var window = new Form { Text = "specfloor capture fixture", Width = 320, Height = 180 })
+        using (var timer = new Timer { Interval = 7000 }) {
+            timer.Tick += (sender, args) => window.Close();
+            timer.Start();
+            Application.Run(window);
+        }
+    }
+}
+'@
+""", encoding="utf-8")
+        subprocess.run(["powershell.exe", "-NoProfile", "-File", compiler, fixture], check=True, timeout=30)
+        common = ["--until-exit", "--max-duration", "15"]
+        rejected_output = root / "rejected"
+        rejected = subprocess.run([cli, "run", fixture, *common, "--no-open", "--out-dir", rejected_output],
+                                  capture_output=True, timeout=40)
+        assert rejected.returncode != 0 and b"SPECFLOOR_INSUFFICIENT_SAMPLES" in rejected.stderr, rejected
+        assert not rejected_output.exists()
+        raw = json.loads(run("measure", "--exe", fixture, *common, "--etw", "off"))
+        assert raw["visible_samples"] >= 3 and raw["fps"] is None
+        allowed = root / "allowed"
+        run("run", fixture, *common, "--etw", "off", "--no-open", "--out-dir", allowed)
+        assert (allowed / "specfloor-result.json").is_file()
 scripts = Path(__file__).resolve().parent
 for path in (scripts / "ui.html", scripts / "ui.css", scripts / "ui.js"):
     source = path.read_text(encoding="utf-8")

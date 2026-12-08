@@ -91,33 +91,46 @@ fn option_payload(options: array::Array<string::String>) -> CliError!string::Str
     return try encode_base64(bytes, allocator);
 }
 
+fn insufficient_samples() -> CliError!process::ExitStatus {
+    try io::write_stderr_line(io::blocking(), "SPECFLOOR_INSUFFICIENT_SAMPLES");
+    return try usage("No usable game-screen samples. Play for a few seconds before closing the game. If a launcher started a separate game process, attach to the running game executable with --pid.");
+}
+
 fn measure() -> CliError!process::ExitStatus {
     if !windows() {
         return try usage("measure requires Windows.");
     }
     let allocator = mem::page_allocator();
     let argc = process::arg_count();
-    if argc < 3 or argc > 18 {
-        return try usage("Usage: specfloor measure --exe PATH [--pid PID] [--duration SECONDS | --until-exit [--max-duration SECONDS]] [--warmup SECONDS] [--throttle-cpu-cores LOGICAL_CPUS] [--throttle-cpu-pct PERCENT] [--output FILE]");
+    if argc < 3 {
+        return try usage("Usage: specfloor measure --exe PATH [--pid PID] [--duration SECONDS | --until-exit [--max-duration SECONDS]] [--warmup SECONDS] [--etw auto|off] [--throttle-cpu-cores LOGICAL_CPUS] [--throttle-cpu-pct PERCENT] [--output FILE]");
     }
     let helper = try helper_path("measure.ps1");
     defer helper.deinit(allocator);
     var options = array::new_alloc<string::String>(allocator);
     defer options.deinit(allocator);
     var i = 1;
+    var until_exit = false;
+    var explicit_etw = false;
     while i < argc {
         let key = try process::arg(i);
         i = i + 1;
         if mem::equal_bytes(key, "--until-exit") {
             try add_option(var options, key, "true");
-            try add_option(var options, "--etw", "auto");
+            until_exit = true;
         } else {
             if i == argc {
                 return try usage("Missing value for measure option.");
             }
+            if mem::equal_bytes(key, "--etw") {
+                explicit_etw = true;
+            }
             try add_option(var options, key, try process::arg(i));
             i = i + 1;
         }
+    }
+    if until_exit and !explicit_etw {
+        try add_option(var options, "--etw", "auto");
     }
     let payload = try option_payload(options);
     defer payload.deinit(allocator);
@@ -125,7 +138,7 @@ fn measure() -> CliError!process::ExitStatus {
     let options_text = payload.as_bytes();
     let code = try process::spawn_wait8(8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_path, options_text);
     if code == 4 {
-        return try usage("Too few visible samples. Play for a few seconds with the game window visible.");
+        return try insufficient_samples();
     }
     if code != 0 {
         return process::ExitStatus::Failure;
