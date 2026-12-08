@@ -8,6 +8,7 @@ pub struct FrameStats {
     pub mean_fps: f64,
     pub frames: i64,
     pub mean_ms: f64,
+    pub relative_variance: f64,
     pub maximum_ms: f64,
     pub over_33_33ms: i64,
 }
@@ -23,6 +24,7 @@ fn frame_stats(file: []u8) -> FrameError!FrameStats {
     var scan = io::scanner(bytes);
     var count = 0;
     var total = 0.0;
+    var squares = 0.0;
     var longest = 0.0;
     var slow = 0;
     while scan.next_token() |token| {
@@ -31,6 +33,7 @@ fn frame_stats(file: []u8) -> FrameError!FrameStats {
                 return FrameInput::InvalidFrameTimes;
             }
             total = total + ms;
+            squares = squares + ms * ms;
             count = count + 1;
             longest = maximum(ms, longest);
             if ms > 1000.0 / 30.0 {
@@ -44,5 +47,6 @@ fn frame_stats(file: []u8) -> FrameError!FrameStats {
         return FrameInput::InvalidFrameTimes;
     }
     let mean = total / cast<f64>(count);
-    return FrameStats { mean_fps: 1000.0 / mean, frames: count, mean_ms: mean, maximum_ms: longest, over_33_33ms: slow };
+    let variance = maximum(0.0, squares / cast<f64>(count) / (mean * mean) - 1.0);
+    return FrameStats { mean_fps: 1000.0 / mean, frames: count, mean_ms: mean, relative_variance: variance, maximum_ms: longest, over_33_33ms: slow };
 }
