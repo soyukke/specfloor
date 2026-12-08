@@ -19,7 +19,7 @@ fn add_option(var options: array::Array<string::String>, key: []u8, value: []u8)
 
 fn run_game(argc: i64) -> CliError!process::ExitStatus {
     if argc < 2 {
-        return try usage("Usage: specfloor run <Game.exe> [--warmup 10] [--duration 30 | --until-exit [--max-duration 1800]] [--fps N] [--throttle-cpu-cores N] [--throttle-cpu-pct N] [--pid PID] [--out-dir DIR] [--no-open] [--gpu MODEL]");
+        return try usage("Usage: specfloor run <Game.exe> [--warmup 10] [--duration 30 | --until-exit [--max-duration 1800]] [--fps N] [--etw auto|off] [--throttle-cpu-cores N] [--throttle-cpu-pct N] [--pid PID] [--out-dir DIR] [--no-open] [--gpu MODEL]");
     }
     if !windows() {
         return try usage("run requires an interactive Windows desktop.");
@@ -39,6 +39,7 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
     var fps = 0.0;
     var output: []u8 = "";
     var gpu: []u8 = "";
+    var etw: []u8 = "auto";
     var warmup: []u8 = "10";
     var duration: []u8 = "30";
     var no_open = false;
@@ -75,6 +76,8 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
             output = value;
         } else if mem::equal_bytes(key, "--gpu") {
             gpu = value;
+        } else if mem::equal_bytes(key, "--etw") {
+            etw = value;
         } else if mem::equal_bytes(key, "--fps") {
             fps = try parse_fps(value);
             if fps == 0.0 {
@@ -103,7 +106,7 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
         try add_option(var options, "--warmup", warmup);
         try add_option(var options, "--duration", duration);
     }
-    try add_option(var options, "--etw", "auto");
+    try add_option(var options, "--etw", etw);
     let helper = try helper_path("measure.ps1");
     defer helper.deinit(alloc);
     let payload = try option_payload(options);
@@ -115,8 +118,7 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
     try io::write_stderr_line(system, "ゲームをプレイしてください。計測終了時に起動したゲームを閉じます。 / Play the game now. It closes when capture ends.");
     let code = try process::spawn_output8_alloc(alloc, var stdout, 8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, arguments);
     if code == 4 and until_exit {
-        try io::write_stderr_line(system, "SPECFLOOR_INSUFFICIENT_SAMPLES");
-        return try usage("Play for a few seconds with the game window visible before closing it. For an executable relaunched by another process, use run --until-exit --pid with the running process.");
+        return try insufficient_samples();
     }
     if code != 0 {
         return try usage("Measurement failed. Run from the Windows desktop and check the game launch.");

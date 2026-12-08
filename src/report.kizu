@@ -241,7 +241,18 @@ fn report_folder(directory: []u8) -> CliError!void {
         return;
     }
     let parent = path::dirname(directory);
-    if mem::len(parent) > 0 and !mem::equal_bytes(parent, directory) {
+    if windows() {
+        var end = mem::len(directory);
+        while end > 0 and (directory[end - 1] == 47 or directory[end - 1] == 92) {
+            end = end - 1;
+        }
+        while end > 0 and directory[end - 1] != 47 and directory[end - 1] != 92 {
+            end = end - 1;
+        }
+        if end > 0 and end < mem::len(directory) {
+            try report_folder(directory[0..end]);
+        }
+    } else if mem::len(parent) > 0 and !mem::equal_bytes(parent, directory) {
         try report_folder(parent);
     }
     if fs::create_dir(system, directory) {} else |err| {

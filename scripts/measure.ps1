@@ -28,6 +28,7 @@ if ([IO.Path]::GetExtension($image) -ine '.exe') { throw '--exe must refer to an
 $duration = 30
 if ($options.ContainsKey('--duration')) { $duration = [int]$options['--duration'] }
 $untilExit = $options['--until-exit'] -eq 'true'
+if ($options.ContainsKey('--etw') -and $options['--etw'] -notin @('auto','off')) { throw 'Expected --etw auto or off.' }
 if (($options.ContainsKey('--until-exit') -and !$untilExit) -or
     ($untilExit -and ($options.ContainsKey('--duration') -or $options.ContainsKey('--warmup'))) -or
     (!$untilExit -and $options.ContainsKey('--max-duration'))) { throw 'Choose --duration or --until-exit with optional --max-duration.' }
@@ -92,6 +93,7 @@ $engineSamples = [Collections.Generic.List[double]]::new()
 $adapterActivity = @{}
 $snapshots = [Collections.Generic.List[object]]::new()
 $visibleWindows = @{}
+$visibleRendering = $false
 $qpcMilliseconds = 1000.0 / [Diagnostics.Stopwatch]::Frequency
 $qpcOrigin = 0.0
 $samplingStart = 0.0
@@ -182,6 +184,7 @@ function Select-VisibleSamples {
     $adapterActivity.Clear()
     $prior = @{}
     foreach ($sample in $visible) {
+        if ($sample.Rendering) { $script:visibleRendering = $true }
         $result.peak_private_bytes = [Math]::Max($result.peak_private_bytes, $sample.Private)
         $result.peak_working_set_bytes = [Math]::Max($result.peak_working_set_bytes, $sample.Working)
         if ($sample.Vram -ne $null) {
@@ -373,6 +376,7 @@ try {
         $threadPeak = $null
         $dedicated = $null
         $sampleAdapters = @{}
+        $rendering = $false
         foreach ($member in $members) {
             $proc = Get-Process -Id $member -ErrorAction SilentlyContinue
             if (!$proc) { continue }
@@ -422,6 +426,16 @@ try {
             }
             $engine = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter $filter -OperationTimeoutSec 3)
             if ($engine.Count) {
+                if ($untilExit) {
+                    foreach ($counter in $engine) {
+                        if ($counter.UtilizationPercentage -gt 0 -and
+                            $counter.Name -match '^pid_(\d+)_.*_engtype_3D$' -and
+                            $visible.ContainsKey([int]$Matches[1])) {
+                            $rendering = $true
+                            break
+                        }
+                    }
+                }
                 $busiest = 0.0
                 foreach ($group in ($engine | Group-Object { $_.Name -replace '^pid_\d+_','' })) {
                     $utilization = ($group.Group | Measure-Object UtilizationPercentage -Sum).Sum
@@ -440,6 +454,7 @@ try {
         } catch [Microsoft.Management.Infrastructure.CimException] {}
         if ($untilExit -and $current.Count) {
             $snapshots.Add(@{ At = $now; Index = $snapshots.Count; Visible = $visible
+                Rendering = $rendering
                 Private = $private; Working = $working; Vram = $dedicated; Gpu = $runningGpu
                 Thread = $threadPeak; Effective = $effective; Adapters = $sampleAdapters })
         }
@@ -475,6 +490,7 @@ try {
             } elseif ($trace.WaitForExit(3500)) { Read-FrameTrace }
         } catch { [Console]::Error.WriteLine('ETW frame data unavailable') }
     }
+    if ($untilExit -and $options['--etw'] -ne 'off' -and !$result.fps -and !$visibleRendering) { exit 4 }
     Assert-CaptureOwner
 } finally {
     if ($job) { $job.Dispose() }

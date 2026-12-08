@@ -27,6 +27,9 @@ Give your agent this repository and run the following from an interactive Window
 固定時間を使うと、ウォームアップ後に指定秒数を計測します。ゲームを閉じるまで待つ場合は `--duration 30` を `--until-exit --max-duration 1800` に置き換えます。ランチャーがゲームを別プロセスで開き直した場合は、起動済みの本体 `.exe` と `--pid PID` を指定できます。<br>
 Use a fixed duration for timed automation or replace `--duration 30` with `--until-exit --max-duration 1800` to wait for the game to close. If a launcher opens the game as a separate process, pass the running game's executable and `--pid PID`.
 
+`--until-exit` は可視のゲーム画面と描画データを必要とします。GPU 計測ができない環境で意図的にテストする場合は、`run` または `measure` に `--etw off` を指定すると、可視サンプルだけで計測を完了できます。<br>
+`--until-exit` requires visible-window samples and rendering evidence. For intentional testing without GPU telemetry, pass `--etw off` to `run` or `measure` to require visible-window samples only.
+
 標準出力の `Output:` が成果物フォルダです。`--out-dir DIR` で指定できます。`--no-open` はブラウザ起動と FPS の対話入力を省略します。<br>
 Read the `Output:` line for the output folder, or pass `--out-dir DIR`. `--no-open` skips opening the report and prompting for FPS.
 
