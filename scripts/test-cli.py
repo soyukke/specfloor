@@ -95,15 +95,15 @@ with tempfile.TemporaryDirectory() as temp:
     assert sorted(p.name for p in output.iterdir()) == [
         "specfloor-report.html", "specfloor-result.json", "steam-requirements.txt",
     ]
-    bundle = json.loads((output / "specfloor-result.json").read_text())
+    bundle = json.loads((output / "specfloor-result.json").read_text(encoding="utf-8"))
     assert bundle["estimate"]["minimum"]["gpu"] == "GeForce GTX 660"
     assert bundle["measurement"]["gpu_busy_p90_ms"] == 0.9
-    html = (output / "specfloor-report.html").read_text()
+    html = (output / "specfloor-report.html").read_text(encoding="utf-8")
     assert html.count("<pre>") == 4 and "default-src &#39;none&#39;" in html
     assert "<!--" not in html and "http://" not in html and "https://" not in html
     assert "6 GB RAM" in html
     assert "[Tested Windows version]" in html and "Steamworks に貼り付けた後、[ ] の欄を実機で確認した内容に置き換えてください。" in html
-    steam = (output / "steam-requirements.txt").read_text()
+    steam = (output / "steam-requirements.txt").read_text(encoding="utf-8")
     assert "\nMinimum\nOS:" in steam
     path.write_text(json.dumps({**sample, "gpu_busy_p90_ms": 5.0, "fps": 120.0,
                                "gpu_engine_p75_pct": 10.0, "peak_gpu_engine_pct": 12.0}))
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert percentiles["minimum"]["gpu"] == "GeForce GTX 660", percentiles
     assert percentiles["recommended"]["gpu"] == "GeForce RTX 2060", percentiles
     repeated = subprocess.run([cli, "estimate", build, path, "--report-dir", output], capture_output=True)
-    assert repeated.returncode != 0 and (output / "steam-requirements.txt").read_text() == steam
+    assert repeated.returncode != 0 and (output / "steam-requirements.txt").read_text(encoding="utf-8") == steam
     assert not (output / ".specfloor-writing").exists()
     no_gpu = {**sample, "gpu_samples": 0, "peak_gpu_engine_pct": None, "peak_dedicated_vram_bytes": None}
     path.write_text(json.dumps(no_gpu))
@@ -131,9 +131,9 @@ using System;
 using System.Windows.Forms;
 public static class Fixture {
     [STAThread]
-    public static void Main() {
+    public static void Main(string[] arguments) {
         using (var window = new Form { Text = "specfloor capture fixture", Width = 320, Height = 180 })
-        using (var timer = new Timer { Interval = 7000 }) {
+        using (var timer = new Timer { Interval = arguments.Length == 0 ? 7000 : 60000 }) {
             timer.Tick += (sender, args) => window.Close();
             timer.Start();
             Application.Run(window);
@@ -154,6 +154,22 @@ public static class Fixture {
         allowed = root / "allowed"
         run("run", fixture, *common, "--etw", "off", "--no-open", "--out-dir", allowed)
         assert (allowed / "specfloor-result.json").is_file()
+        attach_dir = root / "計測 fixture"
+        attach_dir.mkdir()
+        attach_image = attach_dir / "実行.exe"
+        attach_image.write_bytes(fixture.read_bytes())
+        attach_output = root / "attached"
+        process = subprocess.Popen([attach_image, "attach"])
+        try:
+            run("run", attach_image, "--pid", str(process.pid), "--warmup", "0", "--duration", "2",
+                "--etw", "off", "--no-open", "--out-dir", attach_output)
+            capture = json.loads((attach_output / "specfloor-result.json").read_text(encoding="utf-8"))
+            assert capture["measurement"]["samples"] > 0
+            assert capture["measurement"]["capture_end"] == "duration"
+            assert process.poll() is None
+        finally:
+            process.kill()
+            process.wait(timeout=5)
 scripts = Path(__file__).resolve().parent
 for path in (scripts / "ui.html", scripts / "ui.css", scripts / "ui.js"):
     source = path.read_text(encoding="utf-8")
