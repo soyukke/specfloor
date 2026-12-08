@@ -1,0 +1,48 @@
+
+import std::float;
+import std::fs;
+import std::io;
+import std::mem;
+
+pub struct FrameStats {
+    pub mean_fps: f64,
+    pub frames: i64,
+    pub mean_ms: f64,
+    pub maximum_ms: f64,
+    pub over_33_33ms: i64,
+}
+
+error FrameInput { InvalidFrameTimes }
+error FrameError = fs::Error or mem::Error or FrameInput;
+
+fn frame_stats(file: []u8) -> FrameError!FrameStats {
+    let allocator = mem::page_allocator();
+    let data = try fs::read_file_alloc(io::blocking(), allocator, file, mem::Limit::Bytes(33554432));
+    defer data.deinit(allocator);
+    let bytes = data.as_bytes();
+    var scan = io::scanner(bytes);
+    var count = 0;
+    var total = 0.0;
+    var longest = 0.0;
+    var slow = 0;
+    while scan.next_token() |token| {
+        if try float::parse(allocator, token) |ms| {
+            if !(ms > 0.0 and ms <= 60000.0) {
+                return FrameInput::InvalidFrameTimes;
+            }
+            total = total + ms;
+            count = count + 1;
+            longest = maximum(ms, longest);
+            if ms > 1000.0 / 30.0 {
+                slow = slow + 1;
+            }
+        } else {
+            return FrameInput::InvalidFrameTimes;
+        }
+    }
+    if count < 2 or total < 1000.0 {
+        return FrameInput::InvalidFrameTimes;
+    }
+    let mean = total / cast<f64>(count);
+    return FrameStats { mean_fps: 1000.0 / mean, frames: count, mean_ms: mean, maximum_ms: longest, over_33_33ms: slow };
+}

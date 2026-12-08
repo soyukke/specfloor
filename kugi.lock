@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "tools": {
+    "java": {
+      "version": "21.0.13.1",
+      "targets": {
+        "darwin-aarch64": {
+          "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1+2/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.13.1_2.tar.gz",
+          "sha256": "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
+        }
+      }
+    },
+    "just": {
+      "version": "1.43.0",
+      "targets": {
+        "darwin-aarch64": {
+          "url": "https://github.com/casey/just/releases/download/1.43.0/just-1.43.0-aarch64-apple-darwin.tar.gz",
+          "sha256": "bb0d35f6ca04709b798a19217693c16f4086170c580cc3b5c2531ad2794d2e32"
+        }
+      }
+    },
+    "kizu": {
+      "version": "0.24.0",
+      "targets": {
+        "darwin-aarch64": {
+          "url": "https://github.com/kizu-lang/kizu/releases/download/v0.24.0/kizu-v0.24.0-darwin-arm64.tar.gz",
+          "sha256": "3f56ccffe12356ecc041eb9620e6c076421fb28948565c4e672a6a20e0621138"
+        }
+      }
+    }
+  },
+  "assets": {
+    "tlaplus": {
+      "version": "1.7.4",
+      "targets": {
+        "darwin-aarch64": {
+          "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+          "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+        }
+      }
+    }
+  }
+}

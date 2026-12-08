@@ -1,0 +1,43 @@
+[store]
+max_size = "4GB"
+
+[tools.kizu]
+github = "kizu-lang/kizu"
+version = "0.24.0"
+tag = "v{version}"
+asset = "kizu-v{version}-{os}-{arch}.tar.gz"
+arch_map = { aarch64 = "arm64", x86_64 = "amd64" }
+extract = "all"
+bin = ["bin/kizu"]
+
+[tools.java]
+github = "adoptium/temurin21-binaries"
+version = "21.0.13.1"
+tag = "jdk-{version}+2"
+asset = "OpenJDK21U-jre_{arch}_{os}_hotspot_{version}_2.tar.gz"
+os_map = { darwin = "mac" }
+arch_map = { x86_64 = "x64" }
+extract = "all"
+bin = ["Contents/Home/bin/java"]
+
+[tools.just]
+github = "casey/just"
+version = "1.43.0"
+tag = "{version}"
+asset = "just-{version}-{arch}-{os}.tar.gz"
+os_map = { darwin = "apple-darwin" }
+bin = ["just"]
+
+[assets.tlaplus]
+github = "tlaplus/tlaplus"
+version = "1.7.4"
+tag = "v{version}"
+asset = "tla2tools.jar"
+archive = "none"
+
+[wrappers.tlc]
+exec = "java"
+args = ["-Xmx256m", "-XX:+UseParallelGC", "-cp", "{asset.tlaplus}/tla2tools.jar", "tlc2.TLC"]
+
+[env]
+KIZU_LIB_DIR = "{tool.kizu}/lib/kizu"

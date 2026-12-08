@@ -1,0 +1,371 @@
+
+import std::fs;
+import std::io;
+import std::mem;
+
+pub struct Inspection {
+    pub schema: i64,
+    pub bytes: i64,
+    pub storage_gb: i64,
+    pub files: i64,
+    pub skipped: i64,
+    pub pe32: i64,
+    pub pe64: i64,
+    pub macho32: i64,
+    pub macho64: i64,
+    pub d3d11: bool,
+    pub d3d12: bool,
+    pub vulkan: bool,
+    pub opengl: bool,
+    pub metal: bool,
+    pub sse42_candidate: bool,
+    pub avx_candidate: bool,
+    pub avx2_candidate: bool,
+    pub unity: bool,
+    pub unreal: bool,
+    pub godot: bool,
+    pub kega: bool,
+    pub rpg_maker: bool,
+}
+
+fn blank_inspection() -> Inspection {
+    return Inspection {
+        schema: 1, bytes: 0, storage_gb: 0, files: 0, skipped: 0,
+        pe32: 0, pe64: 0, macho32: 0, macho64: 0,
+        d3d11: false, d3d12: false, vulkan: false, opengl: false, metal: false,
+        sse42_candidate: false, avx_candidate: false, avx2_candidate: false,
+        unity: false, unreal: false, godot: false, kega: false, rpg_maker: false,
+    };
+}
+
+fn fits(b: []u8, at: i64, n: i64) -> bool {
+    return at >= 0 and n >= 0 and at <= mem::len(b) and n <= mem::len(b) - at;
+}
+
+fn number(b: []u8, at: i64, n: i64, little: bool) -> i64 {
+    if !fits(b, at, n) {
+        return -1;
+    }
+    var value = 0;
+    for 0..n |i| {
+        var j = i;
+        if little {
+            j = n - i - 1;
+        }
+        if value > 36028797018963967 {
+            return -1;
+        }
+        value = value * 256 + cast<i64>(b[at + j]);
+    }
+    return value;
+}
+
+fn ascii_lower(byte: u8) -> u8 {
+    if byte >= 65 and byte <= 90 {
+        return byte + 32;
+    }
+    return byte;
+}
+
+fn matches(b: []u8, at: i64, token: []u8) -> bool {
+    if !fits(b, at, mem::len(token)) {
+        return false;
+    }
+    for 0..mem::len(token) |i| {
+        if ascii_lower(b[at + i]) != token[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn ends(b: []u8, token: []u8) -> bool {
+    return matches(b, mem::len(b) - mem::len(token), token);
+}
+
+fn contains(b: []u8, token: []u8) -> bool {
+    if mem::len(b) < mem::len(token) {
+        return false;
+    }
+    for 0..(mem::len(b) - mem::len(token) + 1) |i| {
+        if matches(b, i, token) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn fingerprint(name: []u8, var out: Inspection) -> void {
+    out.unity = out.unity or mem::equal_bytes(name, "UnityPlayer.dll") or ends(name, "gameassembly.dll") or ends(name, "unityplayer.dll");
+    out.unreal = out.unreal or ends(name, "-win64-shipping.exe") or ends(name, ".utoc") or ends(name, ".ucas");
+    out.godot = out.godot or ends(name, ".pck") or ends(name, "godot.dll");
+    out.kega = out.kega or ends(name, "kega.dll") or ends(name, "kega_runtime.dll");
+    out.rpg_maker = out.rpg_maker or ends(name, "rpg_core.js") or ends(name, "rmmz_core.js") or ends(name, "rgss301.dll");
+}
+
+fn vector_evidence(code: []u8, var out: Inspection) -> void {
+    for 0..mem::len(code) |i| {
+        if fits(code, i, 5) and code[i] == 102 and code[i+1] == 15 and code[i+2] == 58 and code[i+3] >= 96 and code[i+3] <= 99 {
+            out.sse42_candidate = true;
+        }
+        if fits(code, i, 5) and code[i] == 242 and code[i+1] == 15 and code[i+2] == 56 and (code[i+3] == 240 or code[i+3] == 241) {
+            out.sse42_candidate = true;
+        }
+        if fits(code, i, 3) and code[i] == 197 and code[i+1] >= 128 and code[i+2] == 119 {
+            out.avx_candidate = true;
+        }
+        if fits(code, i, 5) and code[i] == 196 and code[i+1] % 32 == 2 and code[i+2] % 8 == 5 {
+            let opcode = code[i+3];
+            if opcode == 54 or opcode == 88 or opcode == 89 or opcode == 90 or (opcode >= 140 and opcode <= 147) {
+                out.avx2_candidate = true;
+            }
+        }
+    }
+}
+
+fn section_offset(b: []u8, table: i64, count: i64, rva: i64, need: i64) -> i64 {
+    for 0..count |i| {
+        let base = table + i * 40;
+        let address = number(b, base + 12, 4, true);
+        let raw_size = number(b, base + 16, 4, true);
+        let raw_start = number(b, base + 20, 4, true);
+        let delta = rva - address;
+        if delta >= 0 and delta + need <= raw_size and fits(b, raw_start + delta, need) {
+            return raw_start + delta;
+        }
+    }
+    return -1;
+}
+
+fn terminated(b: []u8, at: i64, token: []u8) -> bool {
+    let stop = at + mem::len(token);
+    return matches(b, at, token) and fits(b, stop, 1) and b[stop] == 0;
+}
+
+fn graphics_import(b: []u8, at: i64, var out: Inspection) -> void {
+    out.d3d11 = out.d3d11 or terminated(b, at, "d3d11.dll");
+    out.d3d12 = out.d3d12 or terminated(b, at, "d3d12.dll");
+    out.vulkan = out.vulkan or terminated(b, at, "vulkan-1.dll");
+    out.opengl = out.opengl or terminated(b, at, "opengl32.dll");
+}
+
+fn imports(b: []u8, at: i64, table: i64, count: i64, delay: bool, image: i64, var out: Inspection) -> void {
+    let start = number(b, at, 4, true);
+    let size = number(b, at + 4, 4, true);
+    if start <= 0 or size <= 0 {
+        return;
+    }
+    var stride = 20;
+    var name_offset = 12;
+    if delay {
+        stride = 32;
+        name_offset = 4;
+    }
+    var records = size / stride;
+    if records > 4096 {
+        records = 4096;
+    }
+    for 0..records |i| {
+        let entry = section_offset(b, table, count, start + i * stride, stride);
+        if entry < 0 {
+            break;
+        }
+        var name = number(b, entry + name_offset, 4, true);
+        if name <= 0 {
+            break;
+        }
+        if delay and number(b, entry, 4, true) % 2 == 0 {
+            name = name - image;
+        }
+        let offset = section_offset(b, table, count, name, 1);
+        if offset >= 0 {
+            graphics_import(b, offset, var out);
+        }
+    }
+}
+
+fn pe(b: []u8, var out: Inspection) -> bool {
+    if number(b, 0, 2, true) != 23117 {
+        return false;
+    }
+    let header = number(b, 60, 4, true);
+    if header < 64 or number(b, header, 4, true) != 17744 or !fits(b, header, 26) {
+        return false;
+    }
+    let count = number(b, header + 6, 2, true);
+    let opt_size = number(b, header + 20, 2, true);
+    let opt = header + 24;
+    let table = opt + opt_size;
+    let magic = number(b, opt, 2, true);
+    var directories = opt + 96;
+    var image = number(b, opt + 28, 4, true);
+    if magic == 523 {
+        directories = opt + 112;
+        image = number(b, opt + 24, 8, true);
+    }
+    if (magic != 267 and magic != 523) or table < directories or !fits(b, table, count * 40) {
+        return false;
+    }
+    if magic == 523 {
+        out.pe64 = out.pe64 + 1;
+    } else {
+        out.pe32 = out.pe32 + 1;
+    }
+    let directory_count = number(b, directories - 4, 4, true);
+    if directory_count > 1 and directories + 16 <= table {
+        imports(b, directories + 8, table, count, false, image, var out);
+    }
+    if directory_count > 13 and directories + 112 <= table {
+        imports(b, directories + 104, table, count, true, image, var out);
+    }
+    let machine = number(b, header + 4, 2, true);
+    if machine == 332 or machine == 34404 {
+        for 0..count |i| {
+            let entry = table + i * 40;
+            let raw = number(b, entry + 20, 4, true);
+            let size = number(b, entry + 16, 4, true);
+            if matches(b, entry, ".text") and fits(b, raw, size) {
+                vector_evidence(b[raw..raw + size], var out);
+            }
+        }
+    }
+    return true;
+}
+
+fn macho(b: []u8, var out: Inspection, thin_only: bool) -> bool {
+    let magic = number(b, 0, 4, false);
+    if !thin_only and (magic == 3405691582 or magic == 3405691583 or magic == 3199925962 or magic == 3216703178) {
+        let fat64 = magic == 3405691583 or magic == 3216703178;
+        let little = magic == 3199925962 or magic == 3216703178;
+        let count = number(b, 4, 4, little);
+        var stride = 20;
+        var word = 4;
+        if fat64 {
+            stride = 32;
+            word = 8;
+        }
+        if count <= 0 or count > 128 or !fits(b, 8, count * stride) {
+            return false;
+        }
+        var valid = false;
+        for 0..count |i| {
+            let arch = 8 + i * stride;
+            let start = number(b, arch + 8, word, little);
+            let size = number(b, arch + 8 + word, word, little);
+            if fits(b, start, size) and macho(b[start..start + size], var out, true) {
+                valid = true;
+            }
+        }
+        return valid;
+    }
+    let wide = magic == 3489328638 or magic == 4277009103;
+    let little = magic == 3489328638 or magic == 3472551422;
+    if !wide and magic != 4277009102 and magic != 3472551422 {
+        return false;
+    }
+    var pos = 28;
+    if wide {
+        pos = 32;
+    }
+    let count = number(b, 16, 4, little);
+    let total = number(b, 20, 4, little);
+    if !fits(b, pos, total) or count < 0 or count > total / 8 {
+        return false;
+    }
+    let stop = pos + total;
+    let machine = number(b, 4, 4, little);
+    for 0..count |_| {
+        let cmd = number(b, pos, 4, little) % 2147483648;
+        let span = number(b, pos + 4, 4, little);
+        if span < 8 or span > stop - pos {
+            return false;
+        }
+        if cmd == 12 or cmd == 24 or cmd == 31 or cmd == 35 {
+            let name = number(b, pos + 8, 4, little);
+            if name >= 12 and name < span {
+                let dep = b[pos + name..pos + span];
+                out.metal = out.metal or contains(dep, "/metal.framework/");
+                out.opengl = out.opengl or contains(dep, "/opengl.framework/");
+                out.vulkan = out.vulkan or contains(dep, "libvulkan") or contains(dep, "moltenvk");
+            }
+        }
+        if (cmd == 1 or cmd == 25) and (machine == 7 or machine == 16777223) {
+            var section = pos + 56;
+            var stride = 68;
+            var size_at = 36;
+            var word = 4;
+            var count_at = 48;
+            if cmd == 25 {
+                section = pos + 72;
+                stride = 80;
+                size_at = 40;
+                word = 8;
+                count_at = 64;
+            }
+            let sections = number(b, pos + count_at, 4, little);
+            if sections >= 0 and section + sections * stride <= pos + span {
+                for 0..sections |i| {
+                    let entry = section + i * stride;
+                    let raw = number(b, entry + size_at + word, 4, little);
+                    let size = number(b, entry + size_at, word, little);
+                    if terminated(b, entry, "__text") and fits(b, raw, size) {
+                        vector_evidence(b[raw..raw + size], var out);
+                    }
+                }
+            }
+        }
+        pos = pos + span;
+    }
+    if wide {
+        out.macho64 = out.macho64 + 1;
+    } else {
+        out.macho32 = out.macho32 + 1;
+    }
+    return true;
+}
+
+fn inspect_path(root: []u8, var out: Inspection, depth: i64, required: bool) -> fs::Error!void {
+    let system = io::blocking();
+    let alloc = mem::page_allocator();
+    if depth > 64 {
+        out.skipped = out.skipped + 1;
+        return;
+    }
+    let info = try fs::metadata(system, root);
+    if info.is_dir {
+        let entries = try fs::read_dir_alloc(system, alloc, root);
+        defer entries.deinit(alloc);
+        for 0..entries.len() |i| {
+            if entries.at(i) |entry| {
+                let item = entry.path.as_bytes();
+                let name = entry.name.as_bytes();
+                fingerprint(name, var out);
+                if inspect_path(item, var out, depth + 1, false) {} else |_| {
+                    out.skipped = out.skipped + 1;
+                }
+            }
+        }
+        return;
+    }
+    out.files = out.files + 1;
+    out.bytes = out.bytes + info.size;
+    let candidate = required or ends(root, ".exe") or ends(root, ".dll") or ends(root, ".dylib") or ends(root, ".bundle") or contains(root, "/contents/macos/") or contains(root, "/contents/frameworks/");
+    if candidate {
+        let bin = try fs::read_file_alloc(system, alloc, root, mem::Limit::Bytes(536870912));
+        defer bin.deinit(alloc);
+        let data = bin.as_bytes();
+        if !pe(data, var out) and !macho(data, var out, false) {
+            if ends(root, ".exe") or ends(root, ".dll") or required {
+                out.skipped = out.skipped + 1;
+            }
+        }
+    }
+    return;
+}
+
+fn inspect(root: []u8) -> fs::Error!Inspection {
+    var out = blank_inspection();
+    try inspect_path(root, var out, 0, true);
+    out.storage_gb = (out.bytes + out.bytes / 5 + 999999999) / 1000000000;
+    return out;
+}

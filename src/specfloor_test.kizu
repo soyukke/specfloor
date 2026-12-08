@@ -1,0 +1,22 @@
+import std::testing;
+
+test "truncated executable does not produce architecture or SIMD evidence" {
+    let data: []u8 = "MZ";
+    var info = blank_inspection();
+    testing::expect(!pe(data, var info));
+    testing::expect(!macho(data, var info, false));
+    testing::expect(info.pe64 == 0);
+    testing::expect(!info.avx2_candidate);
+}
+
+test "memory above 16 GiB rounds to the next stocked tier" {
+    testing::expect(ram_size(16.1) == 24);
+}
+
+test "GPU screening checks the API and VRAM independently" {
+    var info = blank_inspection();
+    info.d3d12 = true;
+    testing::expect(!gpu_fits(gpu_profile(1), 10.0, 1.0, info));
+    testing::expect(!gpu_fits(gpu_profile(2), 10.0, 4.1, info));
+    testing::expect(gpu_fits(gpu_profile(2), 10.0, 4.0, info));
+}

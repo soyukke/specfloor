@@ -1,0 +1,335 @@
+import std::array;
+import std::mem;
+import std::string;
+
+pub struct Measurement{
+    pub schema: i64,
+    pub cpu: string::String,
+    pub logical_processors: i64,
+    pub physical_cores: i64,
+    pub gpus: array::Array<string::String>,
+    pub os: string::String,
+    pub seconds: f64,
+    pub samples: i64,
+    pub peak_private_bytes: i64,
+    pub peak_working_set_bytes: i64,
+    pub peak_dedicated_vram_bytes: ?i64,
+    pub peak_gpu_engine_pct: ?f64,
+    pub gpu_samples: i64,
+    pub peak_effective_threads: f64,
+    pub peak_thread_pct: ?f64,
+    pub fps: ?f64,
+    pub frame_time_ms: ?f64,
+    pub throttle_logical_processors: i64,
+    pub throttle_pct: i64,
+    pub early_exit: bool,
+    pub visible_samples: i64,
+}
+
+fn (move self: Measurement) deinit(allocator: Allocator) -> void {
+    self.cpu.deinit(allocator);
+    self.gpus.deinit(allocator);
+    self.os.deinit(allocator);
+    return;
+}
+
+struct Gpu {
+    name: []u8,
+    key: []u8,
+    score: f64,
+    memory_gib: f64,
+    dx12: bool,
+    vulkan: bool,
+    share: f64,
+}
+
+struct Cpu {
+    name: []u8,
+    key: []u8,
+    single: f64,
+    threads: f64,
+    cores: i64,
+    isa: i64,
+}
+
+pub struct Tier{
+    pub fps_target: i64,
+    pub cpu: []u8,
+    pub gpu: []u8,
+    pub ram_gib: i64,
+    pub dedicated_vram_gib: ?i64,
+    pub storage_gb: i64,
+    pub api: []u8,
+    pub min_cpu_cores: i64,
+    pub survey_gpu_known_passing_pct: ?f64,
+    pub survey_windows_core_count_passing_pct: ?f64,
+    pub deck_hardware_fit: []u8,
+}
+
+pub struct Estimate{
+    pub schema: i64,
+    pub minimum: Tier,
+    pub recommended: Tier,
+    pub fps_basis: []u8,
+    pub baseline_fps: f64,
+    pub bottleneck: []u8,
+    pub vram_diagnosis: []u8,
+    pub storage_diagnosis: []u8,
+    pub survey_month: []u8,
+    pub survey_gpu_profiled_pct: f64,
+    pub limitations: []u8,
+}
+
+fn gpu_profile(index: i64) -> Gpu {
+    return match index {
+        0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0 },
+        1 => Gpu { name: "GeForce GTX 750 Ti", key: "gtx 750 ti", score: 18.0, memory_gib: 2.0, dx12: false, vulkan: true, share: 0.0 },
+        2 => Gpu { name: "GeForce GTX 1050 Ti", key: "gtx 1050 ti", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 1.12 },
+        3 => Gpu { name: "GeForce GTX 1650", key: "gtx 1650", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 2.41 },
+        4 => Gpu { name: "GeForce GTX 1060 3 GB", key: "gtx 1060 3gb", score: 42.0, memory_gib: 3.0, dx12: true, vulkan: true, share: 0.0 },
+        5 => Gpu { name: "GeForce GTX 1060 6 GB", key: "gtx 1060 6gb", score: 47.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0 },
+        6 => Gpu { name: "GeForce RTX 3050", key: "rtx 3050", score: 54.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 3.26 },
+        7 => Gpu { name: "GeForce RTX 2060", key: "rtx 2060", score: 66.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 1.58 },
+        8 => Gpu { name: "Radeon RX 6600", key: "rx 6600", score: 75.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.85 },
+        9 => Gpu { name: "GeForce RTX 3060", key: "rtx 3060", score: 82.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.74 },
+        10 => Gpu { name: "GeForce RTX 4060", key: "rtx 4060", score: 96.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.44 },
+        11 => Gpu { name: "GeForce RTX 3070", key: "rtx 3070", score: 111.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 1.96 },
+        12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73 },
+        13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91 },
+        14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84 },
+        _ => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71 },
+    };
+}
+
+fn cpu_profile(index: i64) -> Cpu {
+    return match index {
+        0 => Cpu { name: "Intel Core i3-2100", key: "i3-2100", single: 35.0, threads: 2.3, cores: 2, isa: 2 },
+        1 => Cpu { name: "Intel Core i5-2400", key: "i5-2400", single: 40.0, threads: 4.0, cores: 4, isa: 2 },
+        2 => Cpu { name: "Intel Core i5-3470", key: "i5-3470", single: 45.0, threads: 4.0, cores: 4, isa: 2 },
+        3 => Cpu { name: "Intel Core i5-4690K", key: "i5-4690k", single: 52.0, threads: 4.0, cores: 4, isa: 3 },
+        4 => Cpu { name: "Intel Core i5-6500", key: "i5-6500", single: 57.0, threads: 4.0, cores: 4, isa: 3 },
+        5 => Cpu { name: "AMD Ryzen 5 1600", key: "ryzen 5 1600", single: 56.0, threads: 7.5, cores: 6, isa: 3 },
+        6 => Cpu { name: "Intel Core i5-8400", key: "i5-8400", single: 64.0, threads: 6.0, cores: 6, isa: 3 },
+        7 => Cpu { name: "AMD Ryzen 5 3600", key: "ryzen 5 3600", single: 72.0, threads: 7.5, cores: 6, isa: 3 },
+        8 => Cpu { name: "AMD Ryzen 5 5600", key: "ryzen 5 5600", single: 85.0, threads: 7.5, cores: 6, isa: 3 },
+        9 => Cpu { name: "AMD Ryzen 7 9700X", key: "ryzen 7 9700x", single: 115.0, threads: 10.0, cores: 8, isa: 3 },
+        10 => Cpu { name: "AMD Ryzen 7 9800X3D", key: "ryzen 7 9800x3d", single: 126.0, threads: 10.0, cores: 8, isa: 3 },
+        _ => Cpu { name: "AMD Ryzen 9 9950X", key: "ryzen 9 9950x", single: 120.0, threads: 20.0, cores: 16, isa: 3 },
+    };
+}
+
+fn maximum(a: f64, b: f64) -> f64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn or_zero(value: ?f64) -> f64 {
+    if value |held| {
+        return held;
+    }
+    return 0.0;
+}
+
+fn gib(bytes: i64) -> f64 {
+    return cast<f64>(bytes) / 1073741824.0;
+}
+
+fn ram_size(need: f64) -> i64 {
+    let sizes = [9]i64{4, 6, 8, 12, 16, 24, 32, 48, 64};
+    for 0..9 |i| {
+        if cast<f64>(sizes[i]) >= need {
+            return sizes[i];
+        }
+    }
+    return cast<i64>(need) + 1;
+}
+
+fn graphics_api(info: Inspection, japanese: bool) -> []u8 {
+    if info.d3d12 and info.d3d11 {
+        return if japanese { "DirectX 11／12 を実行時に確認" } else { "Confirm DirectX 11 or 12 at runtime" };
+    }
+    if info.d3d12 {
+        return if japanese { "DirectX 12（検出候補）" } else { "DirectX 12 (import)" };
+    }
+    if info.d3d11 {
+        return if japanese { "DirectX 11（検出候補）" } else { "DirectX 11 (import)" };
+    }
+    if info.vulkan {
+        return if japanese { "Vulkan（検出候補）" } else { "Vulkan (import)" };
+    }
+    if info.opengl {
+        return if japanese { "OpenGL（検出候補）" } else { "OpenGL (import)" };
+    }
+    if info.metal {
+        return if japanese { "Metal（検出候補）" } else { "Metal (linked)" };
+    }
+    return if japanese { "描画 API を実行時に確認" } else { "Confirm runtime graphics API" };
+}
+
+fn gpu_fits(card: Gpu, need: f64, vram: f64, info: Inspection) -> bool {
+    return card.score >= need and card.memory_gib >= vram and
+        (!info.d3d12 or info.d3d11 or card.dx12) and
+        (!info.vulkan or info.d3d11 or info.d3d12 or info.opengl or card.vulkan);
+}
+
+fn core_share(cores: i64) -> ?f64 {
+    if cores <= 0 {
+        return null;
+    }
+    let distribution = [16]f64{0.02, 2.64, 0.09, 11.53, 0.17, 27.93, 0.01, 28.98, 0.0, 6.99, 0.0, 4.91, 0.0, 4.93, 0.04, 6.07};
+    var passing = 0.0;
+    if cores <= 16 {
+        for (cores - 1)..16 |i| {
+            passing = passing + distribution[i];
+        }
+    }
+    return passing;
+}
+
+fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f64,
+    host_gpu: f64, isa: i64, margin: f64, cpu_known: bool, gpu_known: bool) -> Tier {
+    var ram = gib(sample.peak_working_set_bytes);
+    if fps >= 60 {
+        ram = maximum(ram, gib(sample.peak_private_bytes));
+    }
+    let ram_needed = ram * margin + 2.0;
+    var video: ?i64 = null;
+    var video_need = 0.0;
+    if sample.peak_dedicated_vram_bytes |measured| {
+        video_need = gib(measured) * margin;
+        video = cast<i64>(video_need + 0.999999);
+    }
+    let single_need = host_cpu * ratio * margin * (or_zero(sample.peak_thread_pct)) / 100.0;
+    let total_need = host_cpu * ratio * margin * sample.peak_effective_threads;
+    var cpu: []u8 = "Needs validation";
+    var cores = 0;
+    if cpu_known {
+        for 0..12 |i| {
+            let candidate = cpu_profile(i);
+            if candidate.isa >= isa and candidate.single >= single_need and candidate.single * candidate.threads >= total_need {
+                cpu = candidate.name;
+                cores = candidate.cores;
+                break;
+            }
+        }
+    }
+    let gpu_need = host_gpu * ratio * margin * (or_zero(sample.peak_gpu_engine_pct)) / 100.0;
+    var gpu: []u8 = "Needs validation";
+    var share: ?f64 = null;
+    if gpu_known {
+        var sum = 0.0;
+        for 0..16 |i| {
+            let card = gpu_profile(i);
+            if gpu_fits(card, gpu_need, video_need, info) {
+                if mem::equal_bytes(gpu, "Needs validation") {
+                    gpu = card.name;
+                }
+                sum = sum + card.share;
+            }
+        }
+        share = sum;
+    }
+    var deck: []u8 = "unknown";
+    if cpu_known and gpu_known {
+        deck = "within modeled resources; test SteamOS separately";
+        if single_need > 66.0 or total_need > 363.0 or gpu_need > 35.0 or ram_needed + video_need > 16.0 {
+            deck = "exceeds modeled resources";
+        }
+    }
+    return Tier { fps_target: fps, cpu: cpu, gpu: gpu, ram_gib: ram_size(ram_needed),
+        dedicated_vram_gib: video, storage_gb: info.storage_gb, api: graphics_api(info, false),
+        min_cpu_cores: cores, survey_gpu_known_passing_pct: share,
+        survey_windows_core_count_passing_pct: core_share(cores), deck_hardware_fit: deck };
+}
+
+fn has_vram(value: ?i64) -> bool {
+    if value |bytes| {
+        return bytes >= 0;
+    }
+    return false;
+}
+
+fn gpu_index(adapter: []u8) -> i64 {
+    if contains(adapter, "laptop") or contains(adapter, "mobile") {
+        return -1;
+    }
+    var index = -1;
+    for 0..16 |i| {
+        let card = gpu_profile(i);
+        if ends(adapter, card.key) {
+            index = i;
+        }
+    }
+    return index;
+}
+
+fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []u8, isa: i64) -> Estimate {
+    let cpu_name = sample.cpu.as_bytes();
+    var host_cpu = 0.0;
+    for 0..12 |i| {
+        if contains(cpu_name, cpu_profile(i).key) {
+            host_cpu = cpu_profile(i).single;
+        }
+    }
+    var adapter_index = gpu_index(gpu_hint);
+    if mem::len(gpu_hint) == 0 and sample.gpus.len() == 1 {
+        if sample.gpus.at(0) |adapter| {
+            let name = adapter.as_bytes();
+            adapter_index = gpu_index(name);
+        }
+    }
+    var host_gpu = 0.0;
+    var vram: []u8 = "unknown capacity or process counter";
+    if adapter_index >= 0 {
+        let card = gpu_profile(adapter_index);
+        host_gpu = card.score;
+        if sample.peak_dedicated_vram_bytes |bytes| {
+            if card.memory_gib > 0.0 {
+                vram = "below 90% of profile capacity during recording";
+                if gib(bytes) >= card.memory_gib * 0.9 {
+                    vram = "dedicated VRAM pressure candidate";
+                }
+            }
+        }
+    }
+    var coverage = 0.0;
+    for 0..16 |i| {
+        coverage = coverage + gpu_profile(i).share;
+    }
+    var baseline = assume_fps;
+    var basis: []u8 = "assumed; playability unverified";
+    if sample.fps |measured| {
+        if measured > 0.0 {
+            baseline = measured;
+            basis = "reported frame measurement";
+        }
+    }
+    let cpu_util = or_zero(sample.peak_thread_pct);
+    let gpu_util = or_zero(sample.peak_gpu_engine_pct);
+    var diagnosis: []u8 = "undetermined";
+    if cpu_util >= 90.0 and gpu_util >= 90.0 {
+        diagnosis = "CPU and GPU saturation candidates";
+    } else if cpu_util >= 90.0 {
+        diagnosis = "CPU thread saturation candidate";
+    } else if gpu_util >= 90.0 {
+        diagnosis = "GPU engine saturation candidate";
+    }
+    let cpu_known = baseline > 0.0 and host_cpu > 0.0 and cpu_util > 0.0;
+    let gpu_known = baseline > 0.0 and host_gpu > 0.0 and sample.gpu_samples > 0 and has_vram(sample.peak_dedicated_vram_bytes);
+    var conservative_baseline = baseline;
+    if conservative_baseline <= 0.0 {
+        conservative_baseline = 60.0;
+        basis = "unavailable; CPU and GPU candidates suppressed";
+    }
+    return Estimate {
+        schema: 1,
+        minimum: tier(info, sample, 30.0 / conservative_baseline, 30, host_cpu, host_gpu, isa, 1.2, cpu_known, gpu_known),
+        recommended: tier(info, sample, 60.0 / conservative_baseline, 60, host_cpu, host_gpu, isa, 1.35, cpu_known, gpu_known),
+        fps_basis: basis, baseline_fps: baseline, bottleneck: diagnosis, vram_diagnosis: vram,
+        storage_diagnosis: "capacity estimated; latency and throughput unmeasured",
+        survey_month: "2026-11", survey_gpu_profiled_pct: coverage,
+        limitations: "Screening estimates only. Verify settings, runtime API, CPU dispatch, sustained frame times and representative gameplay on candidate hardware. Survey figures are separate partial marginals, without a joint user coverage estimate.",
+    };
+}
