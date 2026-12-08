@@ -1,0 +1,431 @@
+import std::fs;
+import std::io;
+import std::json;
+import std::mem;
+import std::path;
+import std::string;
+
+struct Text {
+    bytes: string::String,
+}
+
+fn new_text() -> Text {
+    return Text { bytes: string::new_alloc(mem::page_allocator()) };
+}
+
+fn (move self: Text) deinit() -> void {
+    self.bytes.deinit(mem::page_allocator());
+    return;
+}
+
+fn (var self: Text) write(value: []u8) -> CliError!void {
+    try self.bytes.append_bytes_alloc(mem::page_allocator(), value);
+    return;
+}
+
+fn (var self: Text) write_line(value: []u8) -> CliError!void {
+    try self.write(value);
+    let linefeed = [1]u8{10};
+    let bytes = linefeed.as_bytes();
+    try self.write(bytes);
+    return;
+}
+
+fn (var self: Text) write_i64(value: i64) -> CliError!void {
+    try json::encode_alloc<i64>(mem::page_allocator(), value, var self.bytes);
+    return;
+}
+
+fn (var self: Text) decimal(value: f64) -> CliError!void {
+    let tenths = cast<i64>(value * 10.0 + 0.5);
+    try self.write_i64(tenths / 10);
+    try self.write(".");
+    try self.write_i64(tenths % 10);
+    return;
+}
+
+fn (var self: Text) escape(value: []u8) -> CliError!void {
+    for 0..mem::len(value) |i| {
+        let byte = value[i];
+        if byte == 38 {
+            try self.write("&amp;");
+        } else if byte == 60 {
+            try self.write("&lt;");
+        } else if byte == 62 {
+            try self.write("&gt;");
+        } else {
+            try self.write(value[i..(i + 1)]);
+        }
+    }
+    return;
+}
+
+struct Result {
+    pub schema: i64,
+    pub inspection: Inspection,
+    pub measurement: Measurement,
+    pub estimate: Estimate,
+}
+
+fn storefront(var plain: Text, var html: Text, info: Inspection, t: Tier, japanese: bool, title: []u8) -> CliError!void {
+    var body = new_text();
+    defer body.deinit();
+    try format_tier(var body, t, japanese, info);
+    let formatted = body.bytes.as_bytes();
+    try plain.write_line(title);
+    try plain.write_line(formatted);
+    try html.write("<section class='tier'><h3>");
+    try html.write(title);
+    try html.write("</h3><button type='button' class='copy' aria-label='");
+    try html.write(if japanese { "コピー " } else { "Copy " });
+    try html.write(title);
+    try html.write("'>");
+    try html.write(if japanese { "コピー" } else { "Copy" });
+    try html.write("</button><pre>");
+    try html.escape(formatted);
+    try html.write("</pre></section>");
+    return;
+}
+
+fn metric(var html: Text, label: []u8, value: []u8) -> CliError!void {
+    try html.write("<div><dt>");
+    try html.write(label);
+    try html.write("</dt><dd>");
+    try html.escape(value);
+    try html.write("</dd></div>");
+    return;
+}
+
+fn isa_evidence(info: Inspection) -> []u8 {
+    if info.avx2_candidate {
+        return "AVX2 の候補";
+    }
+    if info.avx_candidate {
+        return "AVX の候補";
+    }
+    if info.sse42_candidate {
+        return "SSE4.2 の候補";
+    }
+    return "該当パターンなし";
+}
+
+fn coverage_cell(var html: Text, share: ?f64) -> CliError!void {
+    try html.write("<td>");
+    if share |pct| {
+        try html.decimal(pct);
+        try html.write("%");
+    } else {
+        try html.write("Unavailable");
+    }
+    try html.write("</td>");
+    return;
+}
+
+fn coverage_row(var html: Text, title: []u8, t: Tier) -> CliError!void {
+    try html.write("<tr><th scope='row'>");
+    try html.write(title);
+    try html.write("</th>");
+    try coverage_cell(var html, t.survey_gpu_known_passing_pct);
+    try coverage_cell(var html, t.survey_windows_core_count_passing_pct);
+    try html.write("</tr>");
+    return;
+}
+
+fn load_evidence(pct: ?f64, gpu: bool) -> []u8 {
+    if pct |measured| {
+        if measured >= 90.0 {
+            return if gpu { "エンジンの飽和候補" } else { "単一スレッドの飽和候補" };
+        }
+        return "計測区間では飽和なし";
+    }
+    return "使用率を取得できませんでした";
+}
+
+fn vram_evidence(diagnosis: []u8) -> []u8 {
+    if mem::equal_bytes(diagnosis, "dedicated VRAM pressure candidate") {
+        return "専用 VRAM 使用量が容量の 90% 以上";
+    }
+    if mem::equal_bytes(diagnosis, "below 90% of profile capacity during recording") {
+        return "専用 VRAM 使用量は容量の 90% 未満";
+    }
+    return "容量または使用量が不明";
+}
+
+fn deck_evidence(fit: []u8) -> []u8 {
+    if mem::equal_bytes(fit, "exceeds modeled resources") {
+        return "推定した必要性能が Deck の基準を超えます";
+    }
+    if mem::equal_bytes(fit, "unknown") {
+        return "比較に必要な計測値が不足しています";
+    }
+    return "ハードウェアの概算範囲内。SteamOS で別途確認";
+}
+
+fn fps_evidence(basis: []u8) -> []u8 {
+    if mem::equal_bytes(basis, "ETW displayed frames") {
+        return "ETW で表示フレームを計測";
+    }
+    if mem::equal_bytes(basis, "reported frame measurement") {
+        return "記録されたフレーム間隔から算出";
+    }
+    if mem::equal_bytes(basis, "user-observed FPS") {
+        return "入力した体感値";
+    }
+    if mem::equal_bytes(basis, "user-supplied FPS") {
+        return "コマンドで指定した値";
+    }
+    if contains(basis, "assumed") {
+        return "仮定値";
+    }
+    return "取得できませんでした";
+}
+
+fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report: Estimate) -> CliError!void {
+    try html.write("<section><h2>ボトルネック診断</h2><dl class='metrics four'>");
+    try metric(var html, "CPU", load_evidence(sample.peak_thread_pct, false));
+    try metric(var html, "GPU", load_evidence(sample.peak_gpu_engine_pct, true));
+    try metric(var html, "VRAM", vram_evidence(report.vram_diagnosis));
+    try metric(var html, "Storage", "容量を推定。読み込み速度は未計測");
+    try html.write("</dl></section><section class='side'><div><h2>Steam Hardware Survey</h2><p>");
+    try html.write(report.survey_month);
+    try html.write(" · GPU 性能表に対応する機種は全体の ");
+    try html.decimal(report.survey_gpu_profiled_pct);
+    try html.write("%。各列は個別の割合です。</p><table><thead><tr><th scope='col'>条件</th><th scope='col'>GPU 候補以上</th><th scope='col'>Windows CPU コア数</th></tr></thead><tbody>");
+    try coverage_row(var html, "最低", report.minimum);
+    try coverage_row(var html, "推奨", report.recommended);
+    try html.write("</tbody></table></div><div><h2>Steam Deck 基準比較</h2><dl class='metrics'>");
+    try metric(var html, "最低", deck_evidence(report.minimum.deck_hardware_fit));
+    try metric(var html, "推奨", deck_evidence(report.recommended.deck_hardware_fit));
+    try html.write("</dl></div></section><section><h2>計測根拠</h2><dl class='metrics evidence'><div><dt>Peak RAM <small>Working Set</small></dt><dd>");
+    try html.decimal(gib(sample.peak_working_set_bytes));
+    try html.write(" GiB</dd></div><div><dt>Peak VRAM <small>Dedicated</small></dt><dd>");
+    if sample.peak_dedicated_vram_bytes |vram| {
+        try html.decimal(gib(vram));
+        try html.write(" GiB");
+    } else {
+        try html.write("未計測");
+    }
+    try html.write("</dd></div><div><dt>FPS <small>");
+    try html.escape(fps_evidence(report.fps_basis));
+    try html.write("</small></dt><dd>");
+    if report.baseline_fps > 0.0 {
+        try html.decimal(report.baseline_fps);
+    } else {
+        try html.write("未計測");
+    }
+    try html.write("</dd></div>");
+    try metric(var html, "検出 API", graphics_api(info, true));
+    try metric(var html, "ISA", isa_evidence(info));
+    try html.write("<div><dt>ビルド容量</dt><dd>");
+    try html.decimal(gib(info.bytes));
+    try html.write(" GiB</dd></div></dl></section>");
+    try html.write("<footer><h2>推定の範囲</h2><p>ストア欄は実機検証の出発点です。計測した場面、解像度、画質とドライバーによって結果は変わります。代表的な高負荷シーンを候補 PC で検証してください。API と ISA は静的解析の手がかりです。</p>");
+    if sample.throttle_pct > 0 or sample.throttle_logical_processors > 0 {
+        try html.write("<p>CPU 制限ありの計測です。CPU 候補と Steam Deck の総合判定を出すには制限なしで再計測してください。</p>");
+    }
+    if sample.early_exit or sample.visible_samples == 0 or info.skipped > 0 {
+        try html.write("<p>ゲームが早期終了したか、ウィンドウまたは一部ファイルの観測を確認できませんでした。計測とビルドを確認してください。</p>");
+    }
+    try html.write("</footer>");
+    return;
+}
+
+fn report_folder(directory: []u8) -> CliError!void {
+    let system = io::blocking();
+    if try fs::exists(system, directory) {
+        return;
+    }
+    let parent = path::dirname(directory);
+    if mem::len(parent) > 0 and !mem::equal_bytes(parent, directory) {
+        try report_folder(parent);
+    }
+    if fs::create_dir(system, directory) {} else |err| {
+        if !(try fs::exists(system, directory)) {
+            return err;
+        }
+    }
+    return;
+}
+
+fn unlock_report(directory: []u8) -> void {
+    if fs::remove_dir(io::blocking(), directory) {} else |_| {}
+    return;
+}
+
+fn discard_report_file(file: []u8) -> void {
+    if fs::remove_file(io::blocking(), file) {} else |_| {}
+    return;
+}
+
+fn publish_report(directory: []u8, plain: []u8, json: []u8, html: []u8) -> CliError!void {
+    let alloc = mem::page_allocator();
+    let system = io::blocking();
+    try report_folder(directory);
+    let lock = try path::join_alloc(alloc, directory, ".specfloor-writing");
+    defer lock.deinit(alloc);
+    let locked = lock.as_bytes();
+    try fs::create_dir(system, locked);
+    defer unlock_report(locked);
+    let text_path = try path::join_alloc(alloc, directory, "steam-requirements.txt");
+    defer text_path.deinit(alloc);
+    let json_path = try path::join_alloc(alloc, directory, "specfloor-result.json");
+    defer json_path.deinit(alloc);
+    let html_path = try path::join_alloc(alloc, directory, "specfloor-report.html");
+    defer html_path.deinit(alloc);
+    let text_name = text_path.as_bytes();
+    let json_name = json_path.as_bytes();
+    let html_name = html_path.as_bytes();
+    if (try fs::exists(system, text_name)) or (try fs::exists(system, json_name)) or (try fs::exists(system, html_name)) {
+        try io::write_stderr_line(system, "Output already contains a specfloor report. Choose a different directory.");
+        return fs::Error::AlreadyExists;
+    }
+    errdefer discard_report_file(text_name);
+    try fs::write_file(system, text_name, plain);
+    errdefer discard_report_file(json_name);
+    try fs::write_file(system, json_name, json);
+    errdefer discard_report_file(html_name);
+    try fs::write_file(system, html_name, html);
+    return;
+}
+
+fn export_report(directory: []u8, info: Inspection, sample: Measurement, report: Estimate) -> CliError!void {
+    let alloc = mem::page_allocator();
+    var plain = new_text();
+    defer plain.deinit();
+    var html = new_text();
+    defer html.deinit();
+    try report_head(var html);
+    try storefront(var plain, var html, info, report.minimum, true, "最低動作環境");
+    try storefront(var plain, var html, info, report.recommended, true, "推奨動作環境");
+    try html.write("</div><div class='tiers' id='en' role='tabpanel' aria-labelledby='lang-en' lang='en' hidden>");
+    try storefront(var plain, var html, info, report.minimum, false, "Minimum");
+    try storefront(var plain, var html, info, report.recommended, false, "Recommended");
+    try html.write("</div><p class='status' id='status' role='status'></p></section>");
+    try report_evidence(var html, info, sample, report);
+    try report_tail(var html);
+    var encoded = string::new_alloc(alloc);
+    defer encoded.deinit(alloc);
+    try json::encode_alloc<Result>(alloc, Result { schema: 1, inspection: info, measurement: sample, estimate: report }, var encoded);
+    let plain_bytes = plain.bytes.as_bytes();
+    let json_bytes = encoded.as_bytes();
+    let html_bytes = html.bytes.as_bytes();
+    try publish_report(directory, plain_bytes, json_bytes, html_bytes);
+    return;
+}
+
+fn report_head(var html: Text) -> CliError!void {
+    try html.write_line("<!doctype html>");
+    try html.write_line("<html lang='ja'>");
+    try html.write_line("<head>");
+    try html.write_line("<meta charset='utf-8'>");
+    try html.write_line("<meta name='viewport' content='width=device-width, initial-scale=1'>");
+    try html.write_line("<meta http-equiv='Content-Security-Policy' content='default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;'>");
+    try html.write_line("<title>Steam ストア動作環境 · specfloor</title>");
+    try html.write_line("<style>");
+    try html.write_line(":root{color-scheme:light;--ink:#152a39;--muted:#405569;--paper:#f7f9fc;--line:#cddbe4;--blue:#0a5268;--teal:#70dbcd}");
+    try html.write_line("*{box-sizing:border-box}");
+    try html.write_line("body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}");
+    try html.write_line("main{max-width:1160px;margin:auto;padding:clamp(16px,4vw,48px)}");
+    try html.write_line(".hero{color:#fff;border-radius:24px 24px 0 0;background:linear-gradient(120deg,#102a41,#124f5d);padding:clamp(20px,4vw,40px)}");
+    try html.write_line(".brand{font-weight:650;color:#a5f1e2;letter-spacing:.05em}");
+    try html.write_line("h1,h2,h3,p{margin:0}");
+    try html.write_line("h1{font-size:clamp(26px,5vw,44px);line-height:1.22;margin:.16em 0}");
+    try html.write_line("h2{font-size:21px;margin-bottom:.55em}");
+    try html.write_line("h3{font-size:18px}");
+    try html.write_line(".store{background:#fff;border:1px solid var(--line);border-top:0;border-radius:0 0 24px 24px;padding:clamp(16px,3vw,30px)}");
+    try html.write_line(".tabs{display:flex;gap:6px;width:fit-content;background:#eaf1f5;border-radius:12px;padding:4px;margin-bottom:16px}");
+    try html.write_line("button{font:inherit;font-weight:650;min-height:44px;padding:5px 14px;border-radius:8px;border:0;cursor:pointer}");
+    try html.write_line(".tabs button{background:transparent;color:var(--ink)}");
+    try html.write_line(".tabs button[aria-selected=true]{background:#fff;color:var(--blue);box-shadow:0 1px 3px #152a3933}");
+    try html.write_line("button:focus-visible{outline:3px solid #a44900;outline-offset:3px}");
+    try html.write_line(".tiers,.side,.metrics{display:grid;gap:14px}");
+    try html.write_line(".tiers,.side{grid-template-columns:repeat(2,minmax(0,1fr))}");
+    try html.write_line("[hidden]{display:none!important}");
+    try html.write_line(".tier{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 8px;border-top:3px solid var(--blue);border-radius:7px;background:#edf4f7;padding:14px}");
+    try html.write_line(".tier:nth-child(2){border-color:#2d887e}");
+    try html.write_line(".copy{background:var(--blue);color:#fff;min-width:84px}");
+    try html.write_line(".copy:hover{background:#13364c}");
+    try html.write_line("pre{grid-column:1/-1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:15px}");
+    try html.write_line(".status{min-height:1.6em;margin-top:8px;color:var(--blue);font-weight:650}");
+    try html.write_line("main>section:not(.store),footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}");
+    try html.write_line("dl{margin:0}");
+    try html.write_line(".metrics{grid-template-columns:repeat(2,minmax(0,1fr))}");
+    try html.write_line(".metrics.four,.evidence{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}");
+    try html.write_line(".metrics>div{border-left:3px solid #86bdbb;padding:2px 10px;overflow-wrap:anywhere}");
+    try html.write_line("dt,p,footer{color:var(--muted)}");
+    try html.write_line("dd{margin:0;font-weight:620}");
+    try html.write_line("small{font-size:14px;font-weight:400}");
+    try html.write_line("table{text-align:left;border-collapse:collapse;width:100%;margin-top:8px;font-size:15px}");
+    try html.write_line("th,td{padding:7px 5px;border-bottom:1px solid var(--line)}");
+    try html.write_line("@media(max-width:730px){.tiers,.side{grid-template-columns:1fr}.side{gap:24px}}");
+    try html.write_line("@media print{button,.tabs,.status{display:none}.hero{color:var(--ink);background:#fff}.brand{color:var(--ink)}}");
+    try html.write_line("</style>");
+    try html.write_line("</head>");
+    try html.write_line("<body><main>");
+    try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1>Steam ストア動作環境</h1><p style='color:#d9f2f1'>1080p · 最低 30 FPS ／ 推奨 60 FPS</p></header>");
+    try html.write_line("<section class='store' aria-label='ストア欄のコピー'>");
+    try html.write_line("<div class='tabs' role='tablist' aria-label='ストア欄の言語'>");
+    try html.write_line("<button type='button' id='lang-ja' role='tab' aria-selected='true' aria-controls='ja'>日本語</button>");
+    try html.write_line("<button type='button' id='lang-en' role='tab' aria-selected='false' aria-controls='en' tabindex='-1' lang='en'>English</button>");
+    try html.write_line("</div><div class='tiers' id='ja' role='tabpanel' aria-labelledby='lang-ja'>");
+    return;
+}
+
+fn report_tail(var html: Text) -> CliError!void {
+    try html.write_line("</main>");
+    try html.write_line("<script>");
+    try html.write_line("const tabs = [...document.querySelectorAll('[role=tab]')];");
+    try html.write_line("const statusLine = document.getElementById('status');");
+    try html.write_line("function activate(tab) {");
+    try html.write_line("  for (const button of tabs) {");
+    try html.write_line("    const active = button === tab;");
+    try html.write_line("    button.setAttribute('aria-selected', String(active));");
+    try html.write_line("    button.tabIndex = active ? 0 : -1;");
+    try html.write_line("    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;");
+    try html.write_line("  }");
+    try html.write_line("  for (const copy of document.querySelectorAll('.copy')) resetCopy(copy);");
+    try html.write_line("  statusLine.textContent = '';");
+    try html.write_line("  statusLine.lang = tab.id.slice(-2);");
+    try html.write_line("}");
+    try html.write_line("for (const tab of tabs) {");
+    try html.write_line("  tab.addEventListener('click', () => activate(tab));");
+    try html.write_line("  tab.addEventListener('keydown', event => {");
+    try html.write_line("    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;");
+    try html.write_line("    event.preventDefault();");
+    try html.write_line("    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[1] : tabs[1 - tabs.indexOf(tab)];");
+    try html.write_line("    next.focus();");
+    try html.write_line("    activate(next);");
+    try html.write_line("  });");
+    try html.write_line("}");
+    try html.write_line("function resetCopy(button) {");
+    try html.write_line("  button.textContent = button.closest('[role=tabpanel]').id === 'en' ? 'Copy' : 'コピー';");
+    try html.write_line("}");
+    try html.write_line("for (const button of document.querySelectorAll('.copy')) {");
+    try html.write_line("  button.addEventListener('click', async () => {");
+    try html.write_line("    const block = button.parentElement.querySelector('pre');");
+    try html.write_line("    const title = button.parentElement.querySelector('h3').textContent;");
+    try html.write_line("    const english = button.closest('[role=tabpanel]').id === 'en';");
+    try html.write_line("    const selection = window.getSelection();");
+    try html.write_line("    const range = document.createRange();");
+    try html.write_line("    range.selectNodeContents(block);");
+    try html.write_line("    let copied = false;");
+    try html.write_line("    try {");
+    try html.write_line("      await navigator.clipboard.writeText(block.textContent);");
+    try html.write_line("      copied = true;");
+    try html.write_line("    } catch {");
+    try html.write_line("      selection.removeAllRanges();");
+    try html.write_line("      selection.addRange(range);");
+    try html.write_line("      try { copied = document.execCommand('copy'); } catch {}");
+    try html.write_line("      if (copied) selection.removeAllRanges();");
+    try html.write_line("    }");
+    try html.write_line("    for (const copy of document.querySelectorAll('.copy')) resetCopy(copy);");
+    try html.write_line("    if (copied) button.textContent = english ? 'Copied' : 'コピー済み';");
+    try html.write_line("    statusLine.textContent = copied");
+    try html.write_line("      ? (english ? title + ' copied' : title + 'をコピーしました')");
+    try html.write_line("      : (english ? 'Text selected. Press Ctrl+C or Command+C.' : 'テキストを選択しました。Ctrl+C または Command+C でコピーできます。');");
+    try html.write_line("  });");
+    try html.write_line("}");
+    try html.write_line("</script>");
+    try html.write_line("</body></html>");
+    return;
+}

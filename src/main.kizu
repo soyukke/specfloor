@@ -55,12 +55,44 @@ fn encode_base64(bytes: []u8, allocator: Allocator) -> mem::Error!string::String
     return move out;
 }
 
-fn measure() -> CliError!process::ExitStatus {
+fn windows() -> bool {
     if process::env("OS") |os| {
-        if !mem::equal_bytes(os, "Windows_NT") {
-            return try usage("measure requires Windows.");
+        return mem::equal_bytes(os, "Windows_NT");
+    }
+    return false;
+}
+
+fn helper_path(name: []u8) -> CliError!string::String {
+    let alloc = mem::page_allocator();
+    let binary = try process::executable_path_alloc(alloc);
+    defer binary.deinit(alloc);
+    let executable = binary.as_bytes();
+    let directory = path::dirname(executable);
+    let scripts = try path::join_alloc(alloc, directory, "scripts");
+    defer scripts.deinit(alloc);
+    let nested = scripts.as_bytes();
+    let helper = try path::join_alloc(alloc, nested, name);
+    defer helper.deinit(alloc);
+    let candidate = helper.as_bytes();
+    if fs::exists(io::blocking(), candidate) |exists| {
+        if exists {
+            return try string::from_bytes_alloc(alloc, candidate);
         }
-    } else {
+    } else |_| {}
+    return try path::join_alloc(alloc, directory, name);
+}
+
+fn option_payload(options: array::Array<string::String>) -> CliError!string::String {
+    let allocator = mem::page_allocator();
+    var encoded = string::new_alloc(allocator);
+    defer encoded.deinit(allocator);
+    try json::encode_alloc<array::Array<string::String>>(allocator, options, var encoded);
+    let bytes = encoded.as_bytes();
+    return try encode_base64(bytes, allocator);
+}
+
+fn measure() -> CliError!process::ExitStatus {
+    if !windows() {
         return try usage("measure requires Windows.");
     }
     let allocator = mem::page_allocator();
@@ -68,10 +100,7 @@ fn measure() -> CliError!process::ExitStatus {
     if argc < 3 or argc % 2 == 0 or argc > 15 {
         return try usage("Usage: specfloor measure --exe PATH [--pid PID] [--duration SECONDS] [--warmup SECONDS] [--throttle-cpu-cores LOGICAL_CPUS] [--throttle-cpu-pct PERCENT] [--output FILE]");
     }
-    let binary = try process::executable_path_alloc(allocator);
-    defer binary.deinit(allocator);
-    let executable = binary.as_bytes();
-    let helper = try path::join_alloc(allocator, path::dirname(executable), "measure.ps1");
+    let helper = try helper_path("measure.ps1");
     defer helper.deinit(allocator);
     var options = array::new_alloc<string::String>(allocator);
     defer options.deinit(allocator);
@@ -79,15 +108,11 @@ fn measure() -> CliError!process::ExitStatus {
         let argument = try string::from_bytes_alloc(allocator, try process::arg(i));
         try options.append_alloc(allocator, move argument);
     }
-    var encoded = string::new_alloc(allocator);
-    defer encoded.deinit(allocator);
-    try json::encode_alloc<array::Array<string::String>>(allocator, options, var encoded);
-    let payload_bytes = encoded.as_bytes();
-    let payload = try encode_base64(payload_bytes, allocator);
+    let payload = try option_payload(options);
     defer payload.deinit(allocator);
     let script_path = helper.as_bytes();
     let options_text = payload.as_bytes();
-    let code = try process::spawn_wait8(6, "powershell.exe", "-NoProfile", "-NonInteractive", "-File", script_path, options_text, "", "");
+    let code = try process::spawn_wait8(8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_path, options_text);
     if code != 0 {
         return process::ExitStatus::Failure;
     }
@@ -101,73 +126,79 @@ fn store_model(name: []u8, japanese: bool) -> []u8 {
     return name;
 }
 
-fn write_tier(t: Tier, title: []u8, japanese: bool, info: Inspection) -> CliError!void {
-    let system = io::blocking();
-    var w = io::stdout_writer();
-    try w.write_line(system, title);
+fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliError!void {
     if japanese {
-        try w.write(system, "OS: 対応する Windows バージョンを実機で確認");
+        try w.write("OS: 対応する Windows バージョンを実機で確認");
     } else {
-        try w.write(system, "OS: Confirm the supported Windows version");
+        try w.write("OS: Confirm the supported Windows version");
     }
     if info.pe64 > 0 {
-        try w.write(system, " (64-bit)");
+        try w.write(" (64-bit)");
     }
-    try w.write_line(system, "");
+    try w.write_line("");
     if japanese {
-        try w.write(system, "プロセッサー: ");
+        try w.write("プロセッサー: ");
     } else {
-        try w.write(system, "Processor: ");
+        try w.write("Processor: ");
     }
-    try w.write_line(system, store_model(t.cpu, japanese));
+    try w.write_line(store_model(t.cpu, japanese));
     if japanese {
-        try w.write(system, "メモリー: ");
+        try w.write("メモリー: ");
     } else {
-        try w.write(system, "Memory: ");
+        try w.write("Memory: ");
     }
-    try w.write_i64(system, t.ram_gib);
-    try w.write_line(system, " GB RAM");
+    try w.write_i64(t.ram_gib);
+    try w.write_line(" GB RAM");
     if japanese {
-        try w.write(system, "グラフィック: ");
+        try w.write("グラフィック: ");
     } else {
-        try w.write(system, "Graphics: ");
+        try w.write("Graphics: ");
     }
-    try w.write(system, store_model(t.gpu, japanese));
+    try w.write(store_model(t.gpu, japanese));
     if t.dedicated_vram_gib |vram| {
         if vram > 0 {
-            try w.write(system, " / ");
-            try w.write_i64(system, vram);
-            try w.write(system, " GB VRAM");
+            try w.write(" / ");
+            try w.write_i64(vram);
+            try w.write(" GB VRAM");
         }
     }
-    try w.write(system, " / ");
-    try w.write_line(system, graphics_api(info, japanese));
+    try w.write(" / ");
+    try w.write_line(graphics_api(info, japanese));
     if japanese {
-        try w.write(system, "ストレージ: ");
+        try w.write("ストレージ: ");
     } else {
-        try w.write(system, "Storage: ");
+        try w.write("Storage: ");
     }
-    try w.write_i64(system, t.storage_gb);
-    try w.write_line(system, " GB");
+    try w.write_i64(t.storage_gb);
+    try w.write_line(" GB");
     if japanese {
-        try w.write(system, "追記事項: 1080p / ");
+        try w.write("追記事項: 1080p / ");
     } else {
-        try w.write(system, "Additional Notes: 1080p / ");
+        try w.write("Additional Notes: 1080p / ");
     }
-    try w.write_i64(system, t.fps_target);
+    try w.write_i64(t.fps_target);
     if japanese {
-        try w.write_line(system, " FPS 目標。代表シーンと候補 PC で確認が必要な推定値です。");
+        try w.write_line(" FPS 目標。代表シーンと候補 PC で確認が必要な推定値です。");
     } else {
-        try w.write_line(system, " FPS target. Estimated. Verify on candidate PCs in representative scenes.");
+        try w.write_line(" FPS target. Estimated. Verify on candidate PCs in representative scenes.");
     }
-    try w.write_line(system, "");
-    try w.flush(system);
+    return;
+}
+
+fn write_tier(t: Tier, title: []u8, japanese: bool, info: Inspection) -> CliError!void {
+    let system = io::blocking();
+    var text = new_text();
+    defer text.deinit();
+    try format_tier(var text, t, japanese, info);
+    try io::write_stdout_line(system, title);
+    let body = text.bytes.as_bytes();
+    try io::write_stdout_line(system, body);
     return;
 }
 
 fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
     if argc < 3 or argc % 2 == 0 {
-        return try usage("Usage: specfloor estimate <build-dir-or-exe-or-inspection.json> <measurement.json> [--format json|en|ja] [--gpu MODEL] [--assume-fps FPS] [--frame-times FILE] [--isa sse42|avx|avx2]");
+        return try usage("Usage: specfloor estimate <build-dir-or-exe-or-inspection.json> <measurement.json> [--format json|en|ja] [--gpu MODEL] [--report-dir DIR] [--assume-fps FPS] [--frame-times FILE] [--isa sse42|avx|avx2]");
     }
     let allocator = mem::page_allocator();
     let system = io::blocking();
@@ -176,6 +207,7 @@ fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
     var frames_file: []u8 = "";
     var isa = 0;
     var format: []u8 = "json";
+    var report_dir: []u8 = "";
     var index = 3;
     while index < argc {
         let key = try process::arg(index);
@@ -185,6 +217,8 @@ fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
                 return try usage("Expected json, ja or en.");
             }
             format = val;
+        } else if mem::equal_bytes(key, "--report-dir") {
+            report_dir = val;
         } else if mem::equal_bytes(key, "--gpu") {
             gpu = val;
         } else if mem::equal_bytes(key, "--frame-times") {
@@ -238,6 +272,9 @@ fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
         sample.frame_time_ms = frames.mean_ms;
     }
     let report = estimate(info, sample, fps, gpu, isa);
+    if mem::len(report_dir) > 0 {
+        try export_report(report_dir, info, sample, report);
+    }
     if mem::equal_bytes(format, "json") {
         try emit<Estimate>(report);
     } else if mem::equal_bytes(format, "ja") {
@@ -254,6 +291,9 @@ fn main() -> CliError!process::ExitStatus {
     let argc = process::arg_count();
     if argc > 0 {
         let command = try process::arg(0);
+        if mem::equal_bytes(command, "run") {
+            return try run_game(argc);
+        }
         if mem::equal_bytes(command, "measure") {
             return try measure();
         }
@@ -269,5 +309,5 @@ fn main() -> CliError!process::ExitStatus {
             return process::ExitStatus::Success;
         }
     }
-    return try usage("Usage: specfloor inspect <dir-or-exe> | measure --exe <path> | estimate <build> <measurement.json> | frames <ms-file>");
+    return try usage("Usage: specfloor inspect <dir-or-exe> | measure --exe <path> | estimate <build> <measurement.json> | frames <ms-file> | run <Game.exe>");
 }

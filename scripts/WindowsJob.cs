@@ -12,6 +12,47 @@ public sealed class SpecfloorHandle : SafeHandleZeroOrMinusOneIsInvalid {
 }
 
 public static class SpecfloorJob {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct AdapterDescription {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Name;
+        public uint Vendor, Device, Subsystem, Revision;
+        public UIntPtr DedicatedVideo, DedicatedSystem, SharedSystem;
+        public uint LuidLow, LuidHigh, Flags;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int EnumAdapters(IntPtr factory, uint index, out IntPtr adapter);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int GetAdapterDescription(IntPtr adapter, out AdapterDescription description);
+
+    [DllImport("dxgi.dll")]
+    static extern int CreateDXGIFactory1(ref Guid interfaceId, out IntPtr factory);
+
+    static IntPtr Method(IntPtr instance, int index) {
+        return Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), index * IntPtr.Size);
+    }
+
+    public static string AdapterName(uint high, uint low) {
+        var id = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+        IntPtr factory;
+        if (CreateDXGIFactory1(ref id, out factory) < 0) return null;
+        try {
+            var enumerate = (EnumAdapters)Marshal.GetDelegateForFunctionPointer(Method(factory, 12), typeof(EnumAdapters));
+            for (uint i = 0; ; i++) {
+                IntPtr adapter;
+                if (enumerate(factory, i, out adapter) < 0) break;
+                try {
+                    var describe = (GetAdapterDescription)Marshal.GetDelegateForFunctionPointer(
+                        Method(adapter, 10), typeof(GetAdapterDescription));
+                    AdapterDescription data;
+                    if (describe(adapter, out data) >= 0 && data.LuidLow == low && data.LuidHigh == high)
+                        return data.Name.Trim();
+                } finally { Marshal.Release(adapter); }
+            }
+        } finally { Marshal.Release(factory); }
+        return null;
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct Basic {
         public long ProcessTime, JobTime;
         public uint Flags;
