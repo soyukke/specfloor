@@ -159,7 +159,7 @@ fn ram_size(need: f64) -> i64 {
     return cast<i64>(need) + 1;
 }
 
-fn graphics_api(info: Inspection, japanese: bool) -> []u8 {
+fn graphics_api(info: Inspection, japanese: bool, fallback: []u8) -> []u8 {
     if info.d3d12 and info.d3d11 {
         return if japanese { "DirectX 11／12 を実行時に確認" } else { "Confirm DirectX 11 or 12 at runtime" };
     }
@@ -178,7 +178,7 @@ fn graphics_api(info: Inspection, japanese: bool) -> []u8 {
     if info.metal {
         return if japanese { "Metal（検出候補）" } else { "Metal (linked)" };
     }
-    return if japanese { "描画 API を実行時に確認" } else { "Confirm runtime graphics API" };
+    return fallback;
 }
 
 fn gpu_fits(card: Gpu, need: f64, vram: f64, info: Inspection) -> bool {
@@ -280,7 +280,7 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f
         }
     }
     return Tier { fps_target: fps, cpu: cpu, gpu: gpu, ram_gib: ram_size(ram_needed),
-        dedicated_vram_gib: video, storage_gb: info.storage_gb, api: graphics_api(info, false),
+        dedicated_vram_gib: video, storage_gb: info.storage_gb, api: graphics_api(info, false, "Confirm runtime graphics API"),
         min_cpu_cores: cores, survey_gpu_known_passing_pct: share,
         survey_windows_core_count_passing_pct: core_share(cores), deck_hardware_fit: deck };
 }

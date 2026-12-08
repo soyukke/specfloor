@@ -27,7 +27,11 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
     let alloc = mem::page_allocator();
     let system = io::blocking();
     let target = try process::arg(1);
-    if !ends(target, ".exe") {
+    let length = mem::len(target);
+    if length < 4 or target[length - 4] != 46 or
+        (target[length - 3] != 101 and target[length - 3] != 69) or
+        (target[length - 2] != 120 and target[length - 2] != 88) or
+        (target[length - 1] != 101 and target[length - 1] != 69) {
         return try usage("Expected a game executable (.exe).");
     }
     var options = array::new_alloc<string::String>(alloc);
@@ -95,7 +99,10 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
     let sample = try json::decode_ignore_unknown_alloc<Measurement>(alloc, bytes);
     defer sample.deinit(alloc);
     var basis = FpsSource::Etw;
-    if or_zero(sample.fps) <= 0.0 and fps == 0.0 {
+    if or_zero(sample.fps) <= 0.0 and fps == 0.0 and no_open {
+        fps = 60.0;
+        basis = FpsSource::Default;
+    } else if or_zero(sample.fps) <= 0.0 and fps == 0.0 {
         try io::write_stdout_line(system, "計測中の体感 FPS を入力（Enter で 60） / Enter your observed FPS");
         var line = [64]u8{};
         let buffer = line.as_mut_bytes();

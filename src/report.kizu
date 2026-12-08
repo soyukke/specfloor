@@ -214,7 +214,7 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
         try html.write("未計測");
     }
     try html.write("</dd></div>");
-    try metric(var html, "検出 API", graphics_api(info, true));
+    try metric(var html, "検出 API", graphics_api(info, true, "未特定"));
     try metric(var html, "ISA", isa_evidence(info));
     try html.write("<div><dt>ビルド容量</dt><dd>");
     try html.decimal(gib(info.bytes));
@@ -322,17 +322,18 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line("<meta http-equiv='Content-Security-Policy' content='default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;'>");
     try html.write_line("<title>Steam ストア動作環境 · specfloor</title>");
     try html.write_line("<style>");
-    try html.write_line(":root{color-scheme:light;--ink:#152a39;--muted:#405569;--paper:#f7f9fc;--line:#cddbe4;--blue:#0a5268;--teal:#70dbcd}");
+    try html.write_line(":root{color-scheme:light;--ink:#111827;--muted:#475569;--paper:#f7f8fa;--line:#dce4ee;--blue:#1456b8;--teal:#087d77}");
     try html.write_line("*{box-sizing:border-box}");
     try html.write_line("body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}");
     try html.write_line("main{max-width:1160px;margin:auto;padding:clamp(16px,4vw,48px)}");
-    try html.write_line(".hero{color:#fff;border-radius:24px 24px 0 0;background:linear-gradient(120deg,#102a41,#124f5d);padding:clamp(20px,4vw,40px)}");
-    try html.write_line(".brand{font-weight:650;color:#a5f1e2;letter-spacing:.05em}");
+    try html.write_line(".hero{padding:0 0 20px}");
+    try html.write_line(".brand{font-weight:750;color:var(--blue);letter-spacing:.02em}");
     try html.write_line("h1,h2,h3,p{margin:0}");
     try html.write_line("h1{font-size:clamp(26px,5vw,44px);line-height:1.22;margin:.16em 0}");
     try html.write_line("h2{font-size:21px;margin-bottom:.55em}");
     try html.write_line("h3{font-size:18px}");
-    try html.write_line(".store{background:#fff;border:1px solid var(--line);border-top:0;border-radius:0 0 24px 24px;padding:clamp(16px,3vw,30px)}");
+    try html.write_line(".store{background:#fff;border:1px solid var(--line);border-radius:20px;padding:clamp(16px,3vw,28px);box-shadow:0 10px 28px #1931530a}");
+    try html.write_line(".store-note{margin:0 0 14px;font-size:15px}");
     try html.write_line(".tabs{display:flex;gap:6px;width:fit-content;background:#eaf1f5;border-radius:12px;padding:4px;margin-bottom:16px}");
     try html.write_line("button{font:inherit;font-weight:650;min-height:44px;padding:5px 14px;border-radius:8px;border:0;cursor:pointer}");
     try html.write_line(".tabs button{background:transparent;color:var(--ink)}");
@@ -341,7 +342,7 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line(".tiers,.side,.metrics{display:grid;gap:14px}");
     try html.write_line(".tiers,.side{grid-template-columns:repeat(2,minmax(0,1fr))}");
     try html.write_line("[hidden]{display:none!important}");
-    try html.write_line(".tier{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 8px;border-top:3px solid var(--blue);border-radius:7px;background:#edf4f7;padding:14px}");
+    try html.write_line(".tier{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 8px;border-top:3px solid var(--blue);border-radius:7px;background:#f1f6fc;padding:14px}");
     try html.write_line(".tier:nth-child(2){border-color:#2d887e}");
     try html.write_line(".copy{background:var(--blue);color:#fff;min-width:84px}");
     try html.write_line(".copy:hover{background:#13364c}");
@@ -362,8 +363,9 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line("</style>");
     try html.write_line("</head>");
     try html.write_line("<body><main>");
-    try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1>Steam ストア動作環境</h1><p style='color:#d9f2f1'>1080p · 最低 30 FPS ／ 推奨 60 FPS</p></header>");
+    try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1>Steam ストア動作環境</h1><p>1080p · 最低 30 FPS ／ 推奨 60 FPS</p></header>");
     try html.write_line("<section class='store' aria-label='ストア欄のコピー'>");
+    try html.write_line("<p id='store-note' class='store-note'>[ ] 内は実機で確認した内容に置き換えてください。</p>");
     try html.write_line("<div class='tabs' role='tablist' aria-label='ストア欄の言語'>");
     try html.write_line("<button type='button' id='lang-ja' role='tab' aria-selected='true' aria-controls='ja'>日本語</button>");
     try html.write_line("<button type='button' id='lang-en' role='tab' aria-selected='false' aria-controls='en' tabindex='-1' lang='en'>English</button>");
@@ -386,6 +388,9 @@ fn report_tail(var html: Text) -> CliError!void {
     try html.write_line("  for (const copy of document.querySelectorAll('.copy')) resetCopy(copy);");
     try html.write_line("  statusLine.textContent = '';");
     try html.write_line("  statusLine.lang = tab.id.slice(-2);");
+    try html.write_line("  const note = document.getElementById('store-note');");
+    try html.write_line("  note.lang = statusLine.lang;");
+    try html.write_line("  note.textContent = note.lang === 'en' ? 'Replace bracketed fields with values verified on a test PC.' : '[ ] 内は実機で確認した内容に置き換えてください。';");
     try html.write_line("}");
     try html.write_line("for (const tab of tabs) {");
     try html.write_line("  tab.addEventListener('click', () => activate(tab));");
