@@ -254,6 +254,9 @@ public sealed class SpecfloorUi {
         Send(stream, 404, "text/plain", new byte[0]);
     }
 
+    string finish;
+    volatile bool insufficient;
+
     void Status(Stream stream) {
         string live = null;
         if (capture != null && File.Exists(progress)) {
@@ -267,6 +270,12 @@ public sealed class SpecfloorUi {
         if (fields == null) return;
         if (route == "exit") { closing = true; return; }
         if (route == "cancel") { Cancel(); return; }
+        if (route == "finish" && capture != null && phase == "active") {
+            File.WriteAllBytes(finish, new byte[0]);
+            phase = "finishing";
+            deadline = DateTime.UtcNow.AddSeconds(90);
+            return;
+        }
         if (picking || capture != null) return;
         if (route == "pick" && phase == "ready") {
             picking = true;
@@ -310,18 +319,9 @@ public sealed class SpecfloorUi {
         }
     }
 
-    static int Interval(Dictionary<string, object> fields, string key, int minimum, int maximum) {
-        object raw;
-        int value;
-        if (!fields.TryGetValue(key, out raw) || !Int32.TryParse(Convert.ToString(raw), out value) ||
-            value < minimum || value > maximum) throw new ArgumentException();
-        return value;
-    }
-
     void StartCapture(Dictionary<string, object> fields) {
         try {
-            int warmup = Interval(fields, "warmup", 0, 300);
-            int duration = Interval(fields, "duration", 2, 3600);
+            const int duration = 1800;
             object raw;
             string fps = fields.TryGetValue("fps", out raw) ? raw as string : "";
             double rate = 0;
@@ -332,7 +332,8 @@ public sealed class SpecfloorUi {
             output = Path.Combine(root, "report");
             progress = Path.Combine(root, "progress.json");
             stop = Path.Combine(root, "cancel");
-            var arguments = "run " + Quote(selected) + " --warmup " + warmup + " --duration " + duration +
+            finish = Path.Combine(root, "finish");
+            var arguments = "run " + Quote(selected) + " --until-exit --max-duration " + duration.ToString(CultureInfo.InvariantCulture) +
                 " --no-open --out-dir " + Quote(output);
             if (rate != 0) arguments += " --fps " + rate.ToString(CultureInfo.InvariantCulture);
             if (fields.TryGetValue("throttle", out raw) && Object.Equals(raw, true))
@@ -342,17 +343,22 @@ public sealed class SpecfloorUi {
             };
             info.EnvironmentVariables["SPECFLOOR_UI_PROGRESS"] = progress;
             info.EnvironmentVariables["SPECFLOOR_UI_CANCEL"] = stop;
+            info.EnvironmentVariables["SPECFLOOR_UI_FINISH"] = finish;
             using (var self = Process.GetCurrentProcess()) {
                 info.EnvironmentVariables["SPECFLOOR_UI_OWNER"] = self.Id.ToString(CultureInfo.InvariantCulture);
                 info.EnvironmentVariables["SPECFLOOR_UI_OWNER_TICKS"] = self.StartTime.Ticks.ToString(CultureInfo.InvariantCulture);
             }
+            insufficient = false;
             capture = Process.Start(info);
+            capture.ErrorDataReceived += (sender, line) => {
+                if (line.Data == "SPECFLOOR_INSUFFICIENT_SAMPLES") insufficient = true;
+            };
             capture.BeginOutputReadLine();
             capture.BeginErrorReadLine();
             timedOut = false;
             phase = "active";
             error = null;
-            deadline = DateTime.UtcNow.AddSeconds(warmup + duration + 90);
+            deadline = DateTime.UtcNow.AddSeconds(duration + 90);
         } catch (ArgumentException) {
             error = "詳細設定の入力値を確認してください。";
         } catch (System.ComponentModel.Win32Exception) {
@@ -371,7 +377,7 @@ public sealed class SpecfloorUi {
         if (capture == null) return;
         if (!capture.HasExited) {
             var now = DateTime.UtcNow;
-            if (phase == "active" && now > deadline) {
+            if ((phase == "active" || phase == "finishing") && now > deadline) {
                 timedOut = true;
                 Cancel();
             } else if (phase == "stopping" && now > stopDeadline) {
@@ -379,12 +385,15 @@ public sealed class SpecfloorUi {
             }
             return;
         }
+        capture.WaitForExit();
         bool cancelled = phase == "stopping";
         bool success = !cancelled && capture.ExitCode == 0 && File.Exists(Path.Combine(output, Report));
         capture.Dispose();
         capture = null;
         phase = success ? "done" : "ready";
         error = success ? null : timedOut ? "計測が時間内に終わりませんでした。" :
-            cancelled ? "計測を中止しました。" : "計測できませんでした。ゲームが起動するか確認してください。";
+            cancelled ? "計測を中止しました。" : insufficient ?
+            "ゲーム画面の計測データが足りませんでした。起動後に数秒プレイしてから、ゲームを閉じてください。Steam から起動し直された場合は CLI の run --until-exit --pid で計測できます。" :
+            "計測できませんでした。ゲームが起動するか確認してください。";
     }
 }

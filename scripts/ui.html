@@ -19,6 +19,7 @@
       <li><span>3</span> ストア欄</li>
     </ol>
 
+    <p id="notice" role="status" hidden></p>
     <section id="ready" class="card setup" aria-labelledby="ready-title">
       <h1 id="ready-title" tabindex="-1">ゲームの動作環境を測る</h1>
       <p class="intro">Steam ストアに載せる最低・推奨動作環境の下書きを作ります。</p>
@@ -30,45 +31,42 @@
         <details id="advanced">
           <summary>詳細設定</summary>
           <div class="fields">
-            <label>ウォームアップ（秒）<input id="warmup" type="number" min="0" max="300" value="10" required></label>
-            <label>計測時間（秒）<input id="duration" type="number" min="2" max="3600" value="30" required></label>
-            <label>体感 FPS <span>（未取得時のみ）</span><input id="fps" type="number" min="1" max="1000" step="any" placeholder="任意"></label>
+            <label>手動 FPS <span>（未取得時のみ）</span><input id="fps" type="number" min="1" max="1000" step="any" placeholder="任意"></label>
             <label class="check"><input id="throttle" type="checkbox">CPU を 50% に制限</label>
           </div>
         </details>
         <div class="actions">
-          <button type="submit" id="start" class="primary" disabled>30 秒で計測する</button>
+          <button type="submit" id="start" class="primary" disabled>計測を始める</button>
         </div>
       </form>
     </section>
 
     <section id="active" class="card live" aria-labelledby="active-title" hidden>
       <h1 id="active-title" tabindex="-1">計測を準備しています</h1>
-      <p id="instruction" class="intro">ゲームが開いたら普段どおりに操作してください。</p>
-      <div class="timer">
-        <div class="ring" id="ring" role="progressbar" aria-label="計測の進行率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <div><strong id="remaining">—</strong><span>残り秒数</span></div>
-        </div>
-      </div>
+      <p id="instruction" class="intro">普段どおりプレイして、ゲームを閉じると結果が出ます。</p>
+      <div class="timer"><strong id="elapsed">00:00</strong><span>経過時間</span></div>
       <dl class="metrics">
         <div><dt>Peak RAM</dt><dd id="ram">—</dd></div>
         <div><dt>Peak VRAM</dt><dd id="vram">—</dd></div>
         <div><dt>GPU 負荷</dt><dd id="gpu">—</dd></div>
         <div><dt>FPS</dt><dd id="live-fps">—</dd></div>
       </dl>
-      <p class="metric-note">「—」は取得待ちまたは未取得です。</p>
-      <button type="button" id="cancel" class="secondary">中止</button>
+      <p id="metric-note" class="metric-note">「—」は取得待ちまたは未取得です。</p>
+      <p class="action-note">ここで計測を終えるとゲームも閉じます。中止すると結果は残りません。</p>
+      <div class="live-actions">
+        <button type="button" id="finish" class="secondary" disabled>計測を終えて結果を見る</button>
+        <button type="button" id="cancel" class="quiet">中止</button>
+      </div>
     </section>
 
     <section id="done" aria-label="計測結果" hidden>
-      <div class="result-actions">
-        <h1 id="done-title" tabindex="-1">計測結果</h1>
-        <div><button type="button" id="reset" class="secondary">もう一度測る</button>
-        <a href="download" class="secondary">HTML レポートを保存</a></div>
-      </div>
+      <h1 id="done-title" tabindex="-1">Steam ストアの動作環境</h1>
       <iframe id="result" title="Steam ストア動作環境と計測根拠" allow="clipboard-write"></iframe>
+      <div class="result-actions">
+        <button type="button" id="reset" class="secondary">もう一度測る</button>
+        <a href="download" class="secondary">HTML レポートを保存</a>
+      </div>
     </section>
-    <p id="notice" role="status" hidden></p>
   </main>
 </body>
 </html>

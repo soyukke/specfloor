@@ -7,13 +7,13 @@ Measure a Windows game and draft its Minimum and Recommended Steam store require
 
 1. Releases から **specfloor-win64.zip** を入手し、Windows 10/11 x64 で展開します。**Specfloor UI.exe** をダブルクリックします。<br>
    Extract **specfloor-win64.zip** from Releases and double-click **Specfloor UI.exe**.
-2. **ゲームの .exe を選ぶ** → **30 秒で計測する** を押し、代表的な高負荷シーンをプレイします。<br>
-   Select the game executable, start the 30-second capture, and play a representative demanding scene.
+2. **ゲームの .exe を選ぶ** → **計測を始める** を押し、普段どおりにプレイします。ゲームを閉じるか **計測を終えて結果を見る** を押すと、結果が表示されます。<br>
+   Select the game executable and start measuring. Play normally, then close the game or select **計測を終えて結果を見る** to see the results.
 3. **日本語 / English** を切り替え、最低・推奨欄を Steamworks にコピーします。HTML レポートも保存できます。<br>
    Select **日本語 / English** and copy the Minimum and Recommended blocks. You can also save the HTML report.
 
-標準はウォームアップ 10 秒と計測 30 秒です。計測終了・中止時は起動したゲームを閉じます。管理者として起動すると ETW で表示 FPS を取得します。取得できない場合は詳細設定の入力値を、空欄なら 60 FPS の仮定を使います。<br>
-The defaults are a 10-second warmup and 30-second capture. Finishing or cancelling closes the game launched for capture. Run as administrator to collect displayed FPS via ETW. If unavailable, specfloor uses the supplied FPS or assumes 60 FPS.
+GUI の安全上限は 30 分です。手動完了・中止・上限到達時は計測のために起動したゲームも閉じます。**中止** は結果を保存せず準備画面に戻ります。管理者として起動すると ETW で表示 FPS を取得します。取得できない場合は詳細設定の手動 FPS を使えます。<br>
+Interactive captures have a 30-minute safety limit. Finishing manually, cancelling, or reaching the limit closes the launched game. **中止** cancels and returns to setup without saving a result. Run as administrator for ETW displayed FPS or enter your observed FPS in the advanced settings.
 
 ## AI エージェントで即検証する / Verify with a coding agent
 
@@ -23,6 +23,9 @@ Give your agent this repository and run the following from an interactive Window
 ~~~powershell
 .\specfloor.exe run .\Game.exe --duration 30 --no-open
 ~~~
+
+固定時間を使うと、ウォームアップ後に指定秒数を計測します。ゲームを閉じるまで待つ場合は `--duration 30` を `--until-exit --max-duration 1800` に置き換えます。ランチャーがゲームを別プロセスで開き直した場合は、起動済みの本体 `.exe` と `--pid PID` を指定できます。<br>
+Use a fixed duration for timed automation or replace `--duration 30` with `--until-exit --max-duration 1800` to wait for the game to close. If a launcher opens the game as a separate process, pass the running game's executable and `--pid PID`.
 
 標準出力の `Output:` が成果物フォルダです。`--out-dir DIR` で指定できます。`--no-open` はブラウザ起動と FPS の対話入力を省略します。<br>
 Read the `Output:` line for the output folder, or pass `--out-dir DIR`. `--no-open` skips opening the report and prompting for FPS.

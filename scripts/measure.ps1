@@ -5,6 +5,7 @@ $owner = $null
 $uiOwner = $null
 $progressPath = $env:SPECFLOOR_UI_PROGRESS
 $cancelPath = $env:SPECFLOOR_UI_CANCEL
+$finishPath = $env:SPECFLOOR_UI_FINISH
 $liveFps = $null
 $nextLive = 0.0
 $liveHeader = $null
@@ -17,7 +18,7 @@ $options = @{}
 if ($args.Count % 2) { throw 'Expected option/value pairs' }
 for ($i = 0; $i -lt $args.Count; $i += 2) {
     $key = $args[$i]
-    if ($key -notin @('--exe','--pid','--duration','--throttle-cpu-cores','--throttle-cpu-pct','--warmup','--output','--etw') -or $options.ContainsKey($key)) {
+    if ($key -notin @('--exe','--pid','--duration','--throttle-cpu-cores','--throttle-cpu-pct','--warmup','--output','--etw','--until-exit','--max-duration') -or $options.ContainsKey($key)) {
         throw "Unknown or duplicate option $key"
     }
     $options[$key] = $args[$i+1]
@@ -26,6 +27,14 @@ $image = (Get-Item -LiteralPath $options['--exe']).FullName
 if ([IO.Path]::GetExtension($image) -ine '.exe') { throw '--exe must refer to an executable file' }
 $duration = 30
 if ($options.ContainsKey('--duration')) { $duration = [int]$options['--duration'] }
+$untilExit = $options['--until-exit'] -eq 'true'
+if (($options.ContainsKey('--until-exit') -and !$untilExit) -or
+    ($untilExit -and ($options.ContainsKey('--duration') -or $options.ContainsKey('--warmup'))) -or
+    (!$untilExit -and $options.ContainsKey('--max-duration'))) { throw 'Choose --duration or --until-exit with optional --max-duration.' }
+if ($untilExit) {
+    $duration = 1800
+    if ($options.ContainsKey('--max-duration')) { $duration = [int]$options['--max-duration'] }
+}
 $warmup = 0
 if ($options.ContainsKey('--warmup')) { $warmup = [int]$options['--warmup'] }
 $attach = [int]$options['--pid']
@@ -67,6 +76,9 @@ $result = [ordered]@{
     throttle_pct = $percent
     early_exit = $false
     visible_samples = 0
+    frame_samples = $null
+    sampling_start_seconds = $null
+    capture_end = $null
 }
 $job = $null
 $rootStart = $null
@@ -78,6 +90,11 @@ $last = 0.0
 $started = $false
 $engineSamples = [Collections.Generic.List[double]]::new()
 $adapterActivity = @{}
+$snapshots = [Collections.Generic.List[object]]::new()
+$visibleWindows = @{}
+$qpcMilliseconds = 1000.0 / [Diagnostics.Stopwatch]::Frequency
+$qpcOrigin = 0.0
+$samplingStart = 0.0
 $tracePids = [Collections.Generic.HashSet[int]]::new()
 $trace = $null
 $traceSession = $null
@@ -121,10 +138,10 @@ function Read-LiveFrames {
     } catch [IO.IOException] {}
 }
 
-function Publish-Progress($stage, $remaining, $total) {
+function Publish-Progress($stage) {
     if (!$progressPath) { return }
     $status = @{
-        stage = $stage; remaining = [int][Math]::Ceiling([Math]::Max(0, $remaining)); total = $total
+        stage = $stage; elapsed = [int][Math]::Floor($clock.Elapsed.TotalSeconds)
         ram = $(if ($result.samples) { $result.peak_working_set_bytes })
         vram = $result.peak_dedicated_vram_bytes; gpu = $runningGpu; fps = $liveFps
     } | ConvertTo-Json -Compress
@@ -136,11 +153,80 @@ function Publish-Progress($stage, $remaining, $total) {
     } catch [IO.IOException] {}
 }
 
+function Stop-FrameTrace {
+    if (!$trace -or $trace.HasExited) { return }
+    & (Join-Path $system 'logman.exe') stop $traceSession -ets 2>$null | Out-Null
+    if (!$trace.WaitForExit(2200)) {
+        $trace.Kill()
+        [void]$trace.WaitForExit(1000)
+    }
+}
+
+function Select-VisibleSamples {
+    $visible = @($snapshots | Where-Object { $_.Visible.Count })
+    if ($visible.Count -lt 3 -or ($visible[-1].At - $visible[0].At) -lt 2) { return $false }
+    $cutoff = $visible[0].At + 8
+    $settled = @($visible | Where-Object { $_.At -ge $cutoff })
+    if ($settled.Count -ge 8 -and ($settled[-1].At - $settled[0].At) -ge 8) { $visible = $settled }
+    $script:samplingStart = $visible[0].At
+    $result.sampling_start_seconds = [Math]::Round($samplingStart, 3)
+    $result.samples = $visible.Count
+    $result.visible_samples = $visible.Count
+    $result.peak_private_bytes = 0L
+    $result.peak_working_set_bytes = 0L
+    $result.peak_dedicated_vram_bytes = $null
+    $result.peak_gpu_engine_pct = $null
+    $result.peak_thread_pct = $null
+    $result.peak_effective_threads = 0.0
+    $engineSamples.Clear()
+    $adapterActivity.Clear()
+    $prior = @{}
+    foreach ($sample in $visible) {
+        $result.peak_private_bytes = [Math]::Max($result.peak_private_bytes, $sample.Private)
+        $result.peak_working_set_bytes = [Math]::Max($result.peak_working_set_bytes, $sample.Working)
+        if ($sample.Vram -ne $null) {
+            $result.peak_dedicated_vram_bytes = [Math]::Max([long]$result.peak_dedicated_vram_bytes, $sample.Vram)
+        }
+        if ($sample.Gpu -ne $null) {
+            $engineSamples.Add($sample.Gpu)
+            $result.peak_gpu_engine_pct = [Math]::Max([double]$result.peak_gpu_engine_pct, $sample.Gpu)
+        }
+        foreach ($luid in $sample.Adapters.Keys) { $adapterActivity[$luid] += $sample.Adapters[$luid] }
+        foreach ($id in $sample.Visible.Keys) {
+            if (!$visibleWindows.ContainsKey($id)) { $visibleWindows[$id] = [Collections.Generic.List[object]]::new() }
+            $windows = $visibleWindows[$id]
+            if ($prior[$id] -eq $sample.Index - 1 -and $windows.Count) {
+                $windows[$windows.Count - 1].End = $sample.At
+            } else {
+                $windows.Add(@{ Start = $sample.At; End = $sample.At })
+            }
+            $prior[$id] = $sample.Index
+        }
+        $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $sample.Effective)
+        if ($sample.Thread -ne $null) {
+            $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $sample.Thread)
+        }
+    }
+    $result.gpu_samples = $engineSamples.Count
+    return $true
+}
+
 function Read-FrameTrace {
     if (!$traceCsv -or !(Test-Path -LiteralPath $traceCsv -PathType Leaf)) { return }
     $streams = @{}
+    $windowIndexes = @{}
     Import-Csv -LiteralPath $traceCsv | ForEach-Object {
         if ($_.ProcessID -match '^\d+$' -and $tracePids.Contains([int]$_.ProcessID)) {
+            $id = [int]$_.ProcessID
+            if ($untilExit) {
+                if (!$visibleWindows.ContainsKey($id) -or !$_.CPUStartQPCTime) { return }
+                $at = ([double]$_.CPUStartQPCTime - $qpcOrigin) / 1000.0
+                $windows = $visibleWindows[$id]
+                $index = [int]$windowIndexes[$id]
+                while ($index -lt $windows.Count -and $windows[$index].End -lt $at) { $index++ }
+                $windowIndexes[$id] = $index
+                if ($index -ge $windows.Count -or $windows[$index].Start -gt $at) { return }
+            }
             $displayed = 0.0
             $culture = [Globalization.CultureInfo]::InvariantCulture
             $style = [Globalization.NumberStyles]::Float
@@ -151,13 +237,16 @@ function Read-FrameTrace {
                         Count = 0
                         Total = 0.0
                         Busy = [Collections.Generic.List[double]]::new()
+                        Times = [Collections.Generic.List[double]]::new()
                     }
                 }
                 $stream = $streams[$key]
                 $stream.Count++
                 $stream.Total += $displayed
+                if ($untilExit) { $stream.Times.Add($displayed) }
                 $busy = 0.0
-                if ([double]::TryParse($_.GPUBusy, $style, $culture, [ref]$busy) -and $busy -gt 0) {
+                $busyValue = if ($null -ne $_.GPUBusy) { $_.GPUBusy } else { $_.MsGPUBusy }
+                if ([double]::TryParse($busyValue, $style, $culture, [ref]$busy) -and $busy -gt 0) {
                     $stream.Busy.Add($busy)
                 }
             }
@@ -165,7 +254,12 @@ function Read-FrameTrace {
     }
     $best = $streams.Values | Sort-Object Count -Descending | Select-Object -First 1
     if ($best -and $best.Count -ge 10 -and $best.Total -ge 1000) {
+        $result.frame_samples = $best.Count
         $result.frame_time_ms = $best.Total / $best.Count
+        if ($untilExit) {
+            $best.Times.Sort()
+            $result.frame_time_ms = $best.Times[[int]([Math]::Ceiling($best.Count * 0.75) - 1)]
+        }
         $result.fps = 1000.0 / $result.frame_time_ms
         if ($best.Busy.Count -ge 10 -and $best.Busy.Count -ge $best.Count * 0.75) {
             $best.Busy.Sort()
@@ -196,9 +290,15 @@ try {
         $attach = [SpecfloorJob]::Launch($job, $image, [IO.Path]::GetDirectoryName($image))
     }
 
+    $qpcOrigin = [Diagnostics.Stopwatch]::GetTimestamp() * $qpcMilliseconds
     $clock.Start()
+    $result.capture_end = if ($untilExit) { 'limit' } else { 'duration' }
     while ($clock.Elapsed.TotalSeconds -lt ($duration + $warmup)) {
         Assert-CaptureOwner
+        if ($untilExit -and $finishPath -and [IO.File]::Exists($finishPath)) {
+            $result.capture_end = 'manual'
+            break
+        }
         if ($job) {
             $members = @([SpecfloorJob]::Members($job) | ForEach-Object { [int]$_ })
         } else {
@@ -223,10 +323,14 @@ try {
             $known = $live
             $members = @($live.Keys)
         }
-        if (!$members.Count) { $result.early_exit = $true; break }
+        if (!$members.Count) {
+            $result.early_exit = !$untilExit
+            $result.capture_end = 'process_exit'
+            break
+        }
         $now = $clock.Elapsed.TotalSeconds
         if ($now -lt $warmup) {
-            Publish-Progress 'warmup' ($warmup - $now) $warmup
+            Publish-Progress 'warmup'
             Start-Sleep -Milliseconds 200
             continue
         }
@@ -241,6 +345,7 @@ try {
                     $traceCsv = Join-Path $traceDir 'frames.csv'
                     $arguments = @('--session_name', $traceSession, '--timed', $duration, '--terminate_after_timed',
                         '--v2_metrics', '--no_track_input', '--no_console_stats', '--output_stdout')
+                    if ($untilExit) { $arguments += @('--qpc_time_ms', '--exclude_dropped') }
                     $capture = @{
                         FilePath = $presentMon
                         ArgumentList = $arguments
@@ -264,7 +369,10 @@ try {
         $private = 0L
         $working = 0L
         $effective = 0.0
-        $visible = $false
+        $visible = @{}
+        $threadPeak = $null
+        $dedicated = $null
+        $sampleAdapters = @{}
         foreach ($member in $members) {
             $proc = Get-Process -Id $member -ErrorAction SilentlyContinue
             if (!$proc) { continue }
@@ -273,7 +381,7 @@ try {
                 $time = $proc.TotalProcessorTime.TotalSeconds
                 $private += $proc.PrivateMemorySize64
                 $working += $proc.WorkingSet64
-                $visible = $visible -or ($proc.MainWindowHandle -ne [IntPtr]::Zero)
+                if ([SpecfloorJob]::Visible($proc.MainWindowHandle)) { $visible[$member] = $true }
                 $current[$identity] = $time
                 if ($elapsed -gt 0 -and $previous.ContainsKey($identity)) {
                     $effective += ($time - $previous[$identity]) / $elapsed
@@ -285,6 +393,7 @@ try {
                         $threads[$tid] = $total
                         if ($elapsed -gt 0 -and $previousThreads.ContainsKey($tid)) {
                             $util = [Math]::Min(100.0, [Math]::Max(0.0, ($total - $previousThreads[$tid]) * 100 / $elapsed))
+                            $threadPeak = [Math]::Max([double]$threadPeak, $util)
                             $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $util)
                         }
                     } catch [ComponentModel.Win32Exception] {}
@@ -297,7 +406,7 @@ try {
         $previousThreads = $threads
         if ($current.Count) {
             $result.samples++
-            if ($visible) { $result.visible_samples++ }
+            if ($visible.Count) { $result.visible_samples++ }
             $result.peak_private_bytes = [Math]::Max($result.peak_private_bytes, $private)
             $result.peak_working_set_bytes = [Math]::Max($result.peak_working_set_bytes, $working)
             $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $effective)
@@ -308,8 +417,8 @@ try {
         try {
             $memory = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Filter $filter -OperationTimeoutSec 3)
             if ($memory.Count) {
-                $total = ($memory | Measure-Object -Property DedicatedUsage -Sum).Sum
-                $result.peak_dedicated_vram_bytes = [Math]::Max([long]$result.peak_dedicated_vram_bytes, [long]$total)
+                $dedicated = [long](($memory | Measure-Object -Property DedicatedUsage -Sum).Sum)
+                $result.peak_dedicated_vram_bytes = [Math]::Max([long]$result.peak_dedicated_vram_bytes, $dedicated)
             }
             $engine = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter $filter -OperationTimeoutSec 3)
             if ($engine.Count) {
@@ -320,6 +429,7 @@ try {
                     if ($group.Name -match '^(luid_0x[0-9a-f]+_0x[0-9a-f]+)_') {
                         $luid = $Matches[1]
                         $adapterActivity[$luid] += $utilization
+                        $sampleAdapters[$luid] += $utilization
                     }
                 }
                 $runningGpu = [Math]::Min(100.0, $busiest)
@@ -328,15 +438,21 @@ try {
                 $engineSamples.Add([Math]::Min(100.0, $busiest))
             }
         } catch [Microsoft.Management.Infrastructure.CimException] {}
+        if ($untilExit -and $current.Count) {
+            $snapshots.Add(@{ At = $now; Index = $snapshots.Count; Visible = $visible
+                Private = $private; Working = $working; Vram = $dedicated; Gpu = $runningGpu
+                Thread = $threadPeak; Effective = $effective; Adapters = $sampleAdapters })
+        }
         if ($progressPath -and $now -ge $nextLive) {
             Read-LiveFrames
             $nextLive = $now + 1.0
         }
-        Publish-Progress 'capture' ($duration + $warmup - $clock.Elapsed.TotalSeconds) $duration
+        Publish-Progress 'capture'
         Start-Sleep -Milliseconds 300
     }
     Assert-CaptureOwner
-    Publish-Progress 'finalizing' 0 $duration
+    Publish-Progress 'finalizing'
+    if ($untilExit -and !(Select-VisibleSamples)) { exit 4 }
     if ($started) { $result.seconds = [Math]::Round($clock.Elapsed.TotalSeconds - $result.seconds, 3) }
     if (!$result.samples) { throw 'No process samples collected. Run in the interactive session and check the game launch.' }
     if ($engineSamples.Count -ge 4) {
@@ -353,9 +469,13 @@ try {
     }
     if ($trace) {
         try {
-            if ($trace.WaitForExit(3500)) { Read-FrameTrace }
+            if ($untilExit) {
+                Stop-FrameTrace
+                Read-FrameTrace
+            } elseif ($trace.WaitForExit(3500)) { Read-FrameTrace }
         } catch { [Console]::Error.WriteLine('ETW frame data unavailable') }
     }
+    Assert-CaptureOwner
 } finally {
     if ($job) { $job.Dispose() }
     if ($trace) {

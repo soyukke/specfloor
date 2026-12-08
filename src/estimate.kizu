@@ -28,6 +28,9 @@ pub struct Measurement{
     pub throttle_pct: i64,
     pub early_exit: bool,
     pub visible_samples: i64,
+    pub frame_samples: ?i64,
+    pub sampling_start_seconds: ?f64,
+    pub capture_end: ?string::String,
 }
 
 fn (move self: Measurement) deinit(allocator: Allocator) -> void {
@@ -37,6 +40,9 @@ fn (move self: Measurement) deinit(allocator: Allocator) -> void {
         adapter.deinit(allocator);
     }
     self.os.deinit(allocator);
+    if self.capture_end |reason| {
+        reason.deinit(allocator);
+    }
     return;
 }
 
@@ -285,6 +291,17 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: f
         survey_windows_core_count_passing_pct: core_share(cores), deck_hardware_fit: deck };
 }
 
+fn gpu_diagnosis_load(sample: Measurement) -> ?f64 {
+    if sample.sampling_start_seconds |start| {
+        if start >= 0.0 {
+            if sample.gpu_engine_p75_pct |sustained| {
+                return sustained;
+            }
+        }
+    }
+    return sample.peak_gpu_engine_pct;
+}
+
 fn has_vram(value: ?i64) -> bool {
     if value |bytes| {
         return bytes >= 0;
@@ -366,7 +383,7 @@ fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, g
         }
     }
     let cpu_util = or_zero(sample.peak_thread_pct);
-    let gpu_util = or_zero(sample.peak_gpu_engine_pct);
+    let gpu_util = or_zero(gpu_diagnosis_load(sample));
     var diagnosis: []u8 = "undetermined";
     if cpu_util >= 90.0 and gpu_util >= 90.0 {
         diagnosis = "CPU and GPU saturation candidates";

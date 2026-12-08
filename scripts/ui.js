@@ -35,24 +35,23 @@ function renderLive(state) {
   let live = {};
   try { live = JSON.parse(state.live) || {}; } catch {}
   const stopping = state.phase === 'stopping';
+  const finishing = state.phase === 'finishing' || live.stage === 'finalizing';
   const measuring = live.stage === 'capture';
-  const finishing = live.stage === 'finalizing';
   byId('active-title').textContent = stopping ? '計測を中止しています' :
-    finishing ? '計測結果をまとめています' : measuring ? 'ゲームを計測中' :
-      live.stage === 'warmup' ? 'ウォームアップ中' : '計測を準備しています';
-  byId('instruction').textContent = stopping ? 'ゲームを閉じています。' :
+    finishing ? '計測結果をまとめています' : measuring ? 'ゲームを計測中' : '計測を準備しています';
+  byId('instruction').textContent = stopping ? '計測を終了しています。' :
     finishing ? 'Steam ストア欄を作成しています。' :
-      measuring ? 'ゲーム画面で普段どおり ' + live.total + ' 秒ほど操作してください。' :
-        'ゲームが開いたら普段どおりに操作してください。';
-  const value = Number.isFinite(live.remaining) ? live.remaining : null;
-  byId('remaining').textContent = value ?? '—';
-  const percent = value === null || !live.total ? 0 : Math.round(100 * (live.total - value) / live.total);
-  byId('ring').style.setProperty('--progress', percent + '%');
-  byId('ring').setAttribute('aria-valuenow', String(percent));
+      '普段どおりプレイして、ゲームを閉じると結果が出ます。';
+  const elapsed = Number.isFinite(live.elapsed) ? live.elapsed : 0;
+  const minutes = String(Math.floor(elapsed / 60)).padStart(2, '0');
+  const seconds = String(elapsed % 60).padStart(2, '0');
+  byId('elapsed').textContent = minutes + ':' + seconds;
+  byId('finish').disabled = stopping || finishing || !measuring;
   byId('ram').textContent = format(live.ram, ' MiB', 0, 1048576);
   byId('vram').textContent = format(live.vram, ' MiB', 0, 1048576);
   byId('gpu').textContent = format(live.gpu, '%', 1);
   byId('live-fps').textContent = format(live.fps, '', 1);
+  byId('metric-note').hidden = [live.ram, live.vram, live.gpu, live.fps].every(Number.isFinite);
   byId('cancel').disabled = stopping;
 }
 
@@ -61,7 +60,7 @@ function format(value, unit, decimals, scale = 1) {
 }
 
 function show(state) {
-  const stage = state.phase === 'stopping' ? 'active' : state.phase;
+  const stage = ['stopping', 'finishing'].includes(state.phase) ? 'active' : state.phase;
   const changed = shown !== stage;
   shown = stage;
   const group = ['ready', 'active', 'done'];
@@ -132,17 +131,13 @@ report.addEventListener('load', () => {
 });
 
 pick.addEventListener('click', () => act('pick'));
+byId('finish').addEventListener('click', () => act('finish'));
 byId('cancel').addEventListener('click', () => act('cancel'));
 byId('reset').addEventListener('click', () => act('reset'));
 byId('exit').addEventListener('click', () => act('exit'));
-byId('duration').addEventListener('input', () => {
-  start.textContent = (byId('duration').value || '30') + ' 秒で計測する';
-});
 setup.addEventListener('submit', event => {
   event.preventDefault();
   act('start', {
-    warmup: byId('warmup').value,
-    duration: byId('duration').value,
     fps: byId('fps').value,
     throttle: byId('throttle').checked
   });
