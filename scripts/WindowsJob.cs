@@ -89,7 +89,7 @@ public static class SpecfloorJob {
         public IntPtr Process, Thread;
         public uint Pid, Tid;
     }
-    [DllImport("kernel32.dll", SetLastError=true)] static extern SpecfloorHandle CreateJobObjectW(IntPtr attributes, IntPtr name);
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern SpecfloorHandle CreateJobObjectW(IntPtr attributes, IntPtr name);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetInformationJobObject(SpecfloorHandle job, int kind, IntPtr info, int size);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool QueryInformationJobObject(SpecfloorHandle job, int kind, IntPtr info, int size, out int returned);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr mask, out UIntPtr system);
@@ -100,7 +100,7 @@ public static class SpecfloorJob {
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateProcessW(string image, StringBuilder command, IntPtr proc, IntPtr thread, bool inherit, uint flags, IntPtr env, string cwd, ref StartupEx startup, out Child child);
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll", SetLastError=true)] static extern bool QueryFullProcessImageNameW(SpecfloorHandle process, uint flags, StringBuilder path, ref int length);
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(SpecfloorHandle process, uint flags, StringBuilder path, ref int length);
     [DllImport("kernel32.dll", SetLastError=true)] static extern SpecfloorHandle OpenProcess(uint access, bool inherit, uint pid);
 
     static void Check(bool ok) {
