@@ -120,17 +120,17 @@ fn measure() -> CliError!process::ExitStatus {
 }
 
 fn store_model(name: []u8, japanese: bool) -> []u8 {
-    if japanese and mem::equal_bytes(name, "Needs validation") {
-        return "要実機検証";
+    if mem::equal_bytes(name, "Needs validation") {
+        return if japanese { "[検証した機種]" } else { "[Tested model]" };
     }
     return name;
 }
 
 fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliError!void {
     if japanese {
-        try w.write("OS: 対応する Windows バージョンを実機で確認");
+        try w.write("OS: [検証した Windows バージョン]");
     } else {
-        try w.write("OS: Confirm the supported Windows version");
+        try w.write("OS: [Tested Windows version]");
     }
     if info.pe64 > 0 {
         try w.write(" (64-bit)");
@@ -163,7 +163,8 @@ fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliErr
         }
     }
     try w.write(" / ");
-    try w.write_line(graphics_api(info, japanese));
+    let unknown_api: []u8 = if japanese { "[検証した描画 API]" } else { "[Tested graphics API]" };
+    try w.write_line(graphics_api(info, japanese, unknown_api));
     if japanese {
         try w.write("ストレージ: ");
     } else {
@@ -178,9 +179,9 @@ fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliErr
     }
     try w.write_i64(t.fps_target);
     if japanese {
-        try w.write_line(" FPS 目標。代表シーンと候補 PC で確認が必要な推定値です。");
+        try w.write_line(" FPS 目標");
     } else {
-        try w.write_line(" FPS target. Estimated. Verify on candidate PCs in representative scenes.");
+        try w.write_line(" FPS target.");
     }
     return;
 }
@@ -287,10 +288,31 @@ fn run_estimate(argc: i64) -> CliError!process::ExitStatus {
     return process::ExitStatus::Success;
 }
 
+fn launch_ui() -> CliError!process::ExitStatus {
+    if !windows() {
+        return try usage("ui requires an interactive Windows desktop.");
+    }
+    let allocator = mem::page_allocator();
+    let helper = try helper_path("ui.ps1");
+    defer helper.deinit(allocator);
+    let script = helper.as_bytes();
+    let code = try process::spawn_wait8(8, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "");
+    if code != 0 {
+        return process::ExitStatus::Failure;
+    }
+    return process::ExitStatus::Success;
+}
+
 fn main() -> CliError!process::ExitStatus {
     let argc = process::arg_count();
+    if argc == 0 and windows() {
+        return try launch_ui();
+    }
     if argc > 0 {
         let command = try process::arg(0);
+        if argc == 1 and mem::equal_bytes(command, "ui") {
+            return try launch_ui();
+        }
         if mem::equal_bytes(command, "run") {
             return try run_game(argc);
         }
@@ -309,5 +331,5 @@ fn main() -> CliError!process::ExitStatus {
             return process::ExitStatus::Success;
         }
     }
-    return try usage("Usage: specfloor inspect <dir-or-exe> | measure --exe <path> | estimate <build> <measurement.json> | frames <ms-file> | run <Game.exe>");
+    return try usage("Usage: specfloor ui | inspect <dir-or-exe> | measure --exe <path> | estimate <build> <measurement.json> | frames <ms-file> | run <Game.exe>");
 }

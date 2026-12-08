@@ -2,6 +2,13 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ProgressPreference = 'SilentlyContinue'
 $owner = $null
+$uiOwner = $null
+$progressPath = $env:SPECFLOOR_UI_PROGRESS
+$cancelPath = $env:SPECFLOOR_UI_CANCEL
+$liveFps = $null
+$nextLive = 0.0
+$liveHeader = $null
+$runningGpu = $null
 $encodedInvocation = $args.Count -eq 1
 if ($encodedInvocation) {
     $args = [string[]](ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0]))))
@@ -83,6 +90,52 @@ $canTrace = $options['--etw'] -eq 'auto' -and
     $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and
     (Test-Path -LiteralPath $presentMon -PathType Leaf)
 
+function Assert-CaptureOwner {
+    if (($owner -and $owner.HasExited) -or ($uiOwner -and $uiOwner.HasExited) -or
+        ($cancelPath -and [IO.File]::Exists($cancelPath))) { throw 'Measurement cancelled' }
+}
+
+function Read-LiveFrames {
+    if (!$traceCsv -or ![IO.File]::Exists($traceCsv)) { return }
+    try {
+        if (!$script:liveHeader) {
+            $line = Get-Content -LiteralPath $traceCsv -TotalCount 1
+            if (!$line) { return }
+            $script:liveHeader = $line.Split(',')
+        }
+        $frames = Get-Content -LiteralPath $traceCsv -Tail 360 | ConvertFrom-Csv -Header $script:liveHeader
+        $groups = @{}
+        foreach ($frame in $frames) {
+            $ms = 0.0
+            if ($frame.ProcessID -match '^\d+$' -and $tracePids.Contains([int]$frame.ProcessID) -and
+                [double]::TryParse($frame.DisplayedTime, [Globalization.NumberStyles]::Float,
+                    [Globalization.CultureInfo]::InvariantCulture, [ref]$ms) -and $ms -gt 0) {
+                $key = "$($frame.ProcessID)/$($frame.SwapChainAddress)"
+                if (!$groups.ContainsKey($key)) { $groups[$key] = @{ Count = 0; Total = 0.0 } }
+                $groups[$key].Count++
+                $groups[$key].Total += $ms
+            }
+        }
+        $best = $groups.Values | Sort-Object Count -Descending | Select-Object -First 1
+        if ($best -and $best.Count -ge 10) { $script:liveFps = 1000.0 * $best.Count / $best.Total }
+    } catch [IO.IOException] {}
+}
+
+function Publish-Progress($stage, $remaining, $total) {
+    if (!$progressPath) { return }
+    $status = @{
+        stage = $stage; remaining = [int][Math]::Ceiling([Math]::Max(0, $remaining)); total = $total
+        ram = $(if ($result.samples) { $result.peak_working_set_bytes })
+        vram = $result.peak_dedicated_vram_bytes; gpu = $runningGpu; fps = $liveFps
+    } | ConvertTo-Json -Compress
+    try {
+        $temporary = $progressPath + '.tmp'
+        [IO.File]::WriteAllText($temporary, $status, [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($progressPath)) { [IO.File]::Replace($temporary, $progressPath, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $progressPath) }
+    } catch [IO.IOException] {}
+}
+
 function Read-FrameTrace {
     if (!$traceCsv -or !(Test-Path -LiteralPath $traceCsv -PathType Leaf)) { return }
     $streams = @{}
@@ -127,6 +180,12 @@ try {
         $owner = Get-Process -Id $hostProcess.ParentProcessId
         $null = $owner.Handle
     }
+    if ($progressPath) {
+        $uiOwner = Get-Process -Id ([int]$env:SPECFLOOR_UI_OWNER)
+        $null = $uiOwner.Handle
+        if ($uiOwner.StartTime.Ticks -ne [long]$env:SPECFLOOR_UI_OWNER_TICKS) { throw 'Measurement owner exited' }
+    }
+    Assert-CaptureOwner
     if ($attach) {
         if ([SpecfloorJob]::Image($attach) -ine $image) { throw 'PID executable does not match --exe' }
         $root = Get-CimInstance Win32_Process -Filter "ProcessId=$attach"
@@ -139,7 +198,7 @@ try {
 
     $clock.Start()
     while ($clock.Elapsed.TotalSeconds -lt ($duration + $warmup)) {
-        if ($owner -and $owner.HasExited) { throw 'Measurement cancelled because its CLI process exited' }
+        Assert-CaptureOwner
         if ($job) {
             $members = @([SpecfloorJob]::Members($job) | ForEach-Object { [int]$_ })
         } else {
@@ -166,7 +225,11 @@ try {
         }
         if (!$members.Count) { $result.early_exit = $true; break }
         $now = $clock.Elapsed.TotalSeconds
-        if ($now -lt $warmup) { Start-Sleep -Milliseconds 200; continue }
+        if ($now -lt $warmup) {
+            Publish-Progress 'warmup' ($warmup - $now) $warmup
+            Start-Sleep -Milliseconds 200
+            continue
+        }
         if (!$started) {
             $started = $true
             $result.seconds = $now
@@ -177,12 +240,12 @@ try {
                     [void][IO.Directory]::CreateDirectory($traceDir)
                     $traceCsv = Join-Path $traceDir 'frames.csv'
                     $arguments = @('--session_name', $traceSession, '--timed', $duration, '--terminate_after_timed',
-                        '--v2_metrics', '--no_track_input', '--no_console_stats', '--output_file', ('"' + $traceCsv + '"'))
+                        '--v2_metrics', '--no_track_input', '--no_console_stats', '--output_stdout')
                     $capture = @{
                         FilePath = $presentMon
                         ArgumentList = $arguments
                         WindowStyle = 'Hidden'
-                        RedirectStandardOutput = (Join-Path $traceDir 'stdout')
+                        RedirectStandardOutput = $traceCsv
                         RedirectStandardError = (Join-Path $traceDir 'stderr')
                         PassThru = $true
                     }
@@ -240,6 +303,7 @@ try {
             $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $effective)
         }
 
+        $runningGpu = $null
         $filter = ($members | ForEach-Object { "Name LIKE 'pid[_]$($_)[_]%' " }) -join ' OR '
         try {
             $memory = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Filter $filter -OperationTimeoutSec 3)
@@ -258,13 +322,21 @@ try {
                         $adapterActivity[$luid] += $utilization
                     }
                 }
+                $runningGpu = [Math]::Min(100.0, $busiest)
                 $result.peak_gpu_engine_pct = [Math]::Max([double]$result.peak_gpu_engine_pct, [Math]::Min(100.0,$busiest))
                 $result.gpu_samples++
                 $engineSamples.Add([Math]::Min(100.0, $busiest))
             }
         } catch [Microsoft.Management.Infrastructure.CimException] {}
+        if ($progressPath -and $now -ge $nextLive) {
+            Read-LiveFrames
+            $nextLive = $now + 1.0
+        }
+        Publish-Progress 'capture' ($duration + $warmup - $clock.Elapsed.TotalSeconds) $duration
         Start-Sleep -Milliseconds 300
     }
+    Assert-CaptureOwner
+    Publish-Progress 'finalizing' 0 $duration
     if ($started) { $result.seconds = [Math]::Round($clock.Elapsed.TotalSeconds - $result.seconds, 3) }
     if (!$result.samples) { throw 'No process samples collected. Run in the interactive session and check the game launch.' }
     if ($engineSamples.Count -ge 4) {
@@ -292,13 +364,14 @@ try {
                 $trace.Kill()
                 [void]$trace.WaitForExit(3000)
             }
-        } finally { $trace.Dispose() }
+        } catch { [Console]::Error.WriteLine('ETW process already stopped') } finally { $trace.Dispose() }
     }
     if ($traceSession) {
         & (Join-Path $system 'logman.exe') stop $traceSession -ets 2>$null | Out-Null
     }
     if ($traceDir) { Remove-Item -LiteralPath $traceDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($owner) { $owner.Dispose() }
+    if ($uiOwner) { $uiOwner.Dispose() }
 }
 $json = $result | ConvertTo-Json -Depth 4 -Compress
 if ($options['--output']) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($options['--output']), $json, [Text.UTF8Encoding]::new($false)) }

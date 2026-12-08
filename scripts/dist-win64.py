@@ -25,8 +25,9 @@ if not supplied and not cache.is_file():
     cache.write_bytes(presentmon)
 
 members = (
-    "specfloor.exe", "scripts/measure.ps1", "scripts/open-report.ps1",
-    "scripts/WindowsJob.cs", "drop-game-here.bat", "LICENSE", "README.md",
+    "specfloor.exe", "Specfloor UI.exe", "scripts/measure.ps1", "scripts/open-report.ps1",
+    "scripts/WindowsJob.cs", "scripts/ui.ps1", "scripts/SpecfloorUi.cs",
+    "scripts/ui.html", "scripts/ui.css", "scripts/ui.js", "drop-game-here.bat", "LICENSE", "README.md",
 )
 output = dist / "specfloor-win64.zip"
 temporary = output.with_suffix(".zip.tmp")
@@ -35,7 +36,7 @@ try:
         for name in sorted((*members, "scripts/PresentMon.exe")):
             if name == "scripts/PresentMon.exe":
                 data = presentmon
-            elif name == "specfloor.exe":
+            elif name.endswith(".exe"):
                 data = (dist / name).read_bytes()
             else:
                 data = Path(name).read_bytes()

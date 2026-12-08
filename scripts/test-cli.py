@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert html.count("<pre>") == 4 and "default-src &#39;none&#39;" in html
     assert "<!--" not in html and "http://" not in html and "https://" not in html
     assert "6 GB RAM" in html
+    assert "[Tested Windows version]" in html and "Replace bracketed fields" in html
     steam = (output / "steam-requirements.txt").read_text()
     assert "\nMinimum\nOS:" in steam
     path.write_text(json.dumps({**sample, "gpu_busy_p90_ms": 5.0, "fps": 120.0,
@@ -115,4 +116,11 @@ with tempfile.TemporaryDirectory() as temp:
     repeated = subprocess.run([cli, "estimate", build, path, "--report-dir", output], capture_output=True)
     assert repeated.returncode != 0 and (output / "steam-requirements.txt").read_text() == steam
     assert not (output / ".specfloor-writing").exists()
-print("CLI integration passed")
+scripts = Path(__file__).resolve().parent
+for path in (scripts / "ui.html", scripts / "ui.css", scripts / "ui.js"):
+    source = path.read_text(encoding="utf-8")
+    assert not any(term in source.lower() for term in ("http://", "https://", "@import", "@font-face")), path.name
+server = (scripts / "SpecfloorUi.cs").read_text(encoding="utf-8")
+assert "new TcpListener(IPAddress.Loopback, 0)" in server
+assert "default-src 'none'" in server and "connect-src 'self'" in server
+print("CLI integration and offline asset checks passed")
