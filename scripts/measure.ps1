@@ -105,6 +105,7 @@ $threadSamples = [Collections.Generic.List[double]]::new()
 $effectiveSamples = [Collections.Generic.List[double]]::new()
 $resolutionCounts = @{}
 $adapterActivity = @{}
+$adapterMemory = @{}
 $snapshots = [Collections.Generic.List[object]]::new()
 $visibleWindows = @{}
 $visibleRendering = $false
@@ -200,6 +201,7 @@ function Select-VisibleSamples {
     $effectiveSamples.Clear()
     $resolutionCounts.Clear()
     $adapterActivity.Clear()
+    $adapterMemory.Clear()
     $prior = @{}
     foreach ($sample in $visible) {
         if ($sample.Rendering) { $script:visibleRendering = $true }
@@ -216,6 +218,9 @@ function Select-VisibleSamples {
             $resolutionCounts[$sample.Resolution] = [int]$resolutionCounts[$sample.Resolution] + 1
         }
         foreach ($luid in $sample.Adapters.Keys) { $adapterActivity[$luid] += $sample.Adapters[$luid] }
+        foreach ($luid in $sample.AdapterMemory.Keys) {
+            $adapterMemory[$luid] = [Math]::Max([long]$adapterMemory[$luid], [long]$sample.AdapterMemory[$luid])
+        }
         foreach ($id in $sample.Visible.Keys) {
             if (!$visibleWindows.ContainsKey($id)) { $visibleWindows[$id] = [Collections.Generic.List[object]]::new() }
             $windows = $visibleWindows[$id]
@@ -415,6 +420,7 @@ try {
         $secondThread = $null
         $dedicated = $null
         $sampleAdapters = @{}
+        $sampleMemory = @{}
         $rendering = $false
         foreach ($member in $members) {
             $proc = Get-Process -Id $member -ErrorAction SilentlyContinue
@@ -487,6 +493,14 @@ try {
             if ($memory.Count) {
                 $dedicated = [long](($memory | Measure-Object -Property DedicatedUsage -Sum).Sum)
                 $result.peak_dedicated_vram_bytes = [Math]::Max([long]$result.peak_dedicated_vram_bytes, $dedicated)
+                foreach ($entry in $memory) {
+                    if ($entry.Name -match '(luid_0x[0-9a-f]+_0x[0-9a-f]+)_') {
+                        $luid = $Matches[1]
+                        $used = [long]$entry.DedicatedUsage
+                        $adapterMemory[$luid] = [Math]::Max([long]$adapterMemory[$luid], $used)
+                        $sampleMemory[$luid] = [Math]::Max([long]$sampleMemory[$luid], $used)
+                    }
+                }
             }
             $engine = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter $filter -OperationTimeoutSec 3)
             if ($engine.Count) {
@@ -519,7 +533,8 @@ try {
             $snapshots.Add(@{ At = $now; Index = $snapshots.Count; Visible = $visible
                 Rendering = $rendering; Resolution = $sampleResolution
                 Private = $private; Working = $working; Vram = $dedicated; Gpu = $runningGpu
-                Thread = $threadPeak; SecondThread = $secondThread; Effective = $effective; Adapters = $sampleAdapters })
+                Thread = $threadPeak; SecondThread = $secondThread; Effective = $effective
+                Adapters = $sampleAdapters; AdapterMemory = $sampleMemory })
         }
         if ($progressPath -and $now -ge $nextLive) {
             Read-LiveFrames
@@ -552,17 +567,28 @@ try {
             $result.capture_height = [int]$Matches[2]
         }
     }
+    $chosenLuid = $null
     if ($adapterActivity.Count) {
         $orderedAdapters = @($adapterActivity.GetEnumerator() | Sort-Object Value -Descending)
         if ($orderedAdapters[0].Value -gt 0 -and ($orderedAdapters.Count -eq 1 -or
             $orderedAdapters[0].Value -gt 4 * $orderedAdapters[1].Value)) {
-            $luid = $orderedAdapters[0].Key.Split('_')
-            $high = [Convert]::ToUInt32($luid[1], 16)
-            $low = [Convert]::ToUInt32($luid[2], 16)
-            $result.active_gpu = [SpecfloorJob]::AdapterName($high, $low)
-            $vramBytes = [SpecfloorJob]::AdapterVram($high, $low)
-            if ($vramBytes -gt 0) { $result.active_gpu_vram_bytes = [long]$vramBytes }
+            $chosenLuid = $orderedAdapters[0].Key
         }
+    }
+    if (!$chosenLuid -and $adapterMemory.Count) {
+        $orderedMem = @($adapterMemory.GetEnumerator() | Sort-Object Value -Descending)
+        if ($orderedMem[0].Value -gt 0 -and ($orderedMem.Count -eq 1 -or
+            $orderedMem[0].Value -gt 4 * $orderedMem[1].Value)) {
+            $chosenLuid = $orderedMem[0].Key
+        }
+    }
+    if ($chosenLuid) {
+        $luid = $chosenLuid.Split('_')
+        $high = [Convert]::ToUInt32($luid[1], 16)
+        $low = [Convert]::ToUInt32($luid[2], 16)
+        $result.active_gpu = [SpecfloorJob]::AdapterName($high, $low)
+        $vramBytes = [SpecfloorJob]::AdapterVram($high, $low)
+        if ($vramBytes -gt 0) { $result.active_gpu_vram_bytes = [long]$vramBytes }
     }
     if ($trace) {
         try {

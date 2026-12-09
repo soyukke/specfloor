@@ -87,26 +87,37 @@ fn storefront(var plain: Text, var html: Text, info: Inspection, t: Tier, japane
     return;
 }
 
-fn metric(var html: Text, label: []u8, value: []u8) -> CliError!void {
-    try html.write("<div><dt>");
-    try html.write(label);
-    try html.write("</dt><dd>");
-    try html.escape(value);
-    try html.write("</dd></div>");
+fn bi(var html: Text, ja: []u8, en: []u8) -> CliError!void {
+    try html.write("<span data-i18n='ja'>");
+    try html.write(ja);
+    try html.write("</span><span data-i18n='en'>");
+    try html.write(en);
+    try html.write("</span>");
     return;
 }
 
-fn isa_evidence(info: Inspection) -> []u8 {
+fn metric_bi(var html: Text, label_ja: []u8, label_en: []u8, value_ja: []u8, value_en: []u8) -> CliError!void {
+    try html.write("<div><dt>");
+    try bi(var html, label_ja, label_en);
+    try html.write("</dt><dd><span data-i18n='ja'>");
+    try html.escape(value_ja);
+    try html.write("</span><span data-i18n='en'>");
+    try html.escape(value_en);
+    try html.write("</span></dd></div>");
+    return;
+}
+
+fn isa_evidence(info: Inspection, japanese: bool) -> []u8 {
     if info.avx2_candidate {
-        return "AVX2 の候補";
+        return if japanese { "AVX2 の候補" } else { "AVX2 candidate" };
     }
     if info.avx_candidate {
-        return "AVX の候補";
+        return if japanese { "AVX の候補" } else { "AVX candidate" };
     }
     if info.sse42_candidate {
-        return "SSE4.2 の候補";
+        return if japanese { "SSE4.2 の候補" } else { "SSE4.2 candidate" };
     }
-    return "該当パターンなし";
+    return if japanese { "該当パターンなし" } else { "No pattern found" };
 }
 
 fn coverage_cell(var html: Text, share: ?f64) -> CliError!void {
@@ -121,9 +132,9 @@ fn coverage_cell(var html: Text, share: ?f64) -> CliError!void {
     return;
 }
 
-fn coverage_row(var html: Text, title: []u8, t: Tier) -> CliError!void {
+fn coverage_row(var html: Text, title_ja: []u8, title_en: []u8, t: Tier) -> CliError!void {
     try html.write("<tr><th scope='row'>");
-    try html.write(title);
+    try bi(var html, title_ja, title_en);
     try html.write("</th>");
     try coverage_cell(var html, t.survey_gpu_known_passing_pct);
     try coverage_cell(var html, t.survey_windows_core_count_passing_pct);
@@ -131,76 +142,154 @@ fn coverage_row(var html: Text, title: []u8, t: Tier) -> CliError!void {
     return;
 }
 
-fn load_evidence(pct: ?f64, gpu: bool) -> []u8 {
+fn load_evidence(pct: ?f64, gpu: bool, japanese: bool) -> []u8 {
     if pct |measured| {
         if measured >= 90.0 {
-            return if gpu { "エンジンの飽和候補" } else { "単一スレッドの飽和候補" };
+            if japanese {
+                return if gpu { "エンジンの飽和候補" } else { "単一スレッドの飽和候補" };
+            }
+            return if gpu { "Engine saturation candidate" } else { "Single-thread saturation candidate" };
         }
-        return "計測区間では飽和なし";
+        return if japanese { "計測区間では飽和なし" } else { "No saturation during capture" };
     }
-    return "使用率を取得できませんでした";
+    return if japanese { "使用率を取得できませんでした" } else { "Utilization unavailable" };
 }
 
-fn vram_evidence(diagnosis: []u8) -> []u8 {
+fn vram_evidence(diagnosis: []u8, japanese: bool) -> []u8 {
     if mem::equal_bytes(diagnosis, "dedicated VRAM pressure candidate") {
-        return "専用 VRAM 使用量が容量の 90% 以上";
+        return if japanese { "専用 VRAM 使用量が容量の 90% 以上" } else { "Dedicated VRAM usage >= 90% of capacity" };
     }
     if mem::equal_bytes(diagnosis, "below 90% of profile capacity during recording") {
-        return "専用 VRAM 使用量は容量の 90% 未満";
+        return if japanese { "専用 VRAM 使用量は容量の 90% 未満" } else { "Dedicated VRAM usage below 90% of capacity" };
     }
-    return "容量または使用量が不明";
+    return if japanese { "容量または使用量が不明" } else { "Capacity or usage unknown" };
 }
 
-fn deck_evidence(fit: []u8) -> []u8 {
+fn deck_evidence(fit: []u8, japanese: bool) -> []u8 {
     if mem::equal_bytes(fit, "exceeds modeled resources") {
-        return "推定した必要性能が Deck の基準を超えます";
+        return if japanese { "推定した必要性能が Deck の基準を超えます" } else { "Estimated requirement exceeds Deck baseline" };
     }
     if mem::equal_bytes(fit, "unknown") {
-        return "比較に必要な計測値が不足しています";
+        return if japanese { "比較に必要な計測値が不足しています" } else { "Insufficient measurements to compare" };
     }
-    return "ハードウェアの概算範囲内。SteamOS で別途確認";
+    return if japanese { "ハードウェアの概算範囲内。SteamOS で別途確認" } else { "Within modeled hardware range; test on SteamOS" };
 }
 
-fn fps_evidence(basis: []u8) -> []u8 {
+fn fps_evidence(basis: []u8, japanese: bool) -> []u8 {
     if mem::equal_bytes(basis, "ETW displayed frames") {
-        return "ETW で表示フレームを計測";
+        return if japanese { "ETW で表示フレームを計測" } else { "Measured via ETW" };
     }
     if mem::equal_bytes(basis, "reported frame measurement") {
-        return "記録されたフレーム間隔から算出";
+        return if japanese { "記録されたフレーム間隔から算出" } else { "From recorded frame times" };
     }
     if mem::equal_bytes(basis, "user-observed FPS") {
-        return "入力した体感値";
+        return if japanese { "入力した体感値" } else { "User-observed FPS" };
     }
     if mem::equal_bytes(basis, "user-supplied FPS") {
-        return "コマンドで指定した値";
+        return if japanese { "コマンドで指定した値" } else { "User-supplied FPS" };
     }
     if contains(basis, "assumed") {
-        return "仮定値";
+        return if japanese { "仮定値" } else { "Assumed value" };
     }
-    return "取得できませんでした";
+    return if japanese { "取得できませんでした" } else { "Unavailable" };
+}
+
+fn write_host_gpu_label(var html: Text, sample: Measurement) -> CliError!void {
+    if sample.active_gpu |active| {
+        let name = active.as_bytes();
+        if mem::len(name) > 0 {
+            try html.escape(name);
+            return;
+        }
+    }
+    var wrote = false;
+    for 0..sample.gpus.len() |i| {
+        if sample.gpus.at(i) |adapter| {
+            let name = adapter.as_bytes();
+            if mem::len(name) > 0 {
+                if wrote {
+                    try html.write(" / ");
+                }
+                try html.escape(name);
+                wrote = true;
+            }
+        }
+    }
+    if !wrote {
+        try html.write("Unknown GPU");
+    }
+    return;
 }
 
 fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report: Estimate) -> CliError!void {
-    try html.write("<section><h2>ボトルネック診断</h2><dl class='metrics four'>");
-    if mem::equal_bytes(report.bottleneck, pacing_candidate) {
-        try metric(var html, "CPU", "フレーム上限／スピンウェイト候補。実機要検証");
-    } else {
-        try metric(var html, "CPU", load_evidence(sample.peak_thread_pct, false));
+    if !report.host_cpu_known or !report.host_gpu_known {
+        try html.write("<section class='warn-box'><h2>");
+        try bi(var html, "未登録のハードウェアを検出しました", "Unrecognized host hardware");
+        try html.write("</h2><p>");
+        try bi(var html,
+            "以下の機種が性能表に未登録のため、該当欄が [検証した機種] になっています。機種名を GitHub Issues で共有いただくと対応表に追加できます。",
+            "The following hardware is not yet in the performance table, so its estimate falls back to [Tested model]. Share the exact model name on GitHub Issues to add support.");
+        try html.write("</p><ul>");
+        if !report.host_cpu_known {
+            let cpu_bytes = sample.cpu.as_bytes();
+            try html.write("<li><strong>CPU:</strong> ");
+            try html.escape(cpu_bytes);
+            try html.write("</li>");
+        }
+        if !report.host_gpu_known {
+            try html.write("<li><strong>GPU:</strong> ");
+            try write_host_gpu_label(var html, sample);
+            try html.write("</li>");
+        }
+        try html.write("</ul></section>");
     }
-    try metric(var html, "GPU", load_evidence(gpu_diagnosis_load(sample), true));
-    try metric(var html, "VRAM", vram_evidence(report.vram_diagnosis));
-    try metric(var html, "Storage", "容量を推定。読み込み速度は未計測");
+    try html.write("<section><h2>");
+    try bi(var html, "ボトルネック診断", "Bottleneck Diagnosis");
+    try html.write("</h2><dl class='metrics four'>");
+    if mem::equal_bytes(report.bottleneck, pacing_candidate) {
+        try metric_bi(var html, "CPU", "CPU",
+            "フレーム上限／スピンウェイト候補。実機要検証",
+            "Frame cap or spin-wait candidate; verify on hardware");
+    } else {
+        try metric_bi(var html, "CPU", "CPU",
+            load_evidence(sample.peak_thread_pct, false, true),
+            load_evidence(sample.peak_thread_pct, false, false));
+    }
+    try metric_bi(var html, "GPU", "GPU",
+        load_evidence(gpu_diagnosis_load(sample), true, true),
+        load_evidence(gpu_diagnosis_load(sample), true, false));
+    try metric_bi(var html, "VRAM", "VRAM",
+        vram_evidence(report.vram_diagnosis, true),
+        vram_evidence(report.vram_diagnosis, false));
+    try metric_bi(var html, "Storage", "Storage",
+        "容量を推定。読み込み速度は未計測",
+        "Capacity estimated; read speed not measured");
     try html.write("</dl></section><section class='side'><div><h2>Steam Hardware Survey</h2><p>");
     try html.write(report.survey_month);
-    try html.write(" · GPU 性能表に対応する機種は全体の ");
+    try bi(var html, " · GPU 性能表に対応する機種は全体の ", " · Profiled GPUs cover ");
     try html.decimal(report.survey_gpu_profiled_pct);
-    try html.write("%。各列は個別の割合です。</p><table><thead><tr><th scope='col'>条件</th><th scope='col'>GPU 候補以上</th><th scope='col'>Windows CPU コア数</th></tr></thead><tbody>");
-    try coverage_row(var html, "最低", report.minimum);
-    try coverage_row(var html, "推奨", report.recommended);
-    try html.write("</tbody></table></div><div><h2>Steam Deck 基準比較</h2><dl class='metrics'>");
-    try metric(var html, "最低", deck_evidence(report.minimum.deck_hardware_fit));
-    try metric(var html, "推奨", deck_evidence(report.recommended.deck_hardware_fit));
-    try html.write("</dl></div></section><section><h2>計測根拠</h2><dl class='metrics evidence'><div><dt>Peak RAM <small>Working Set</small></dt><dd>");
+    try bi(var html, "%。各列は個別の割合です。", "% of Steam GPUs. Columns are separate marginals.");
+    try html.write("</p><table><thead><tr><th scope='col'>");
+    try bi(var html, "条件", "Tier");
+    try html.write("</th><th scope='col'>");
+    try bi(var html, "GPU 候補以上", "GPU passing");
+    try html.write("</th><th scope='col'>");
+    try bi(var html, "Windows CPU コア数", "Windows CPU cores");
+    try html.write("</th></tr></thead><tbody>");
+    try coverage_row(var html, "最低", "Minimum", report.minimum);
+    try coverage_row(var html, "推奨", "Recommended", report.recommended);
+    try html.write("</tbody></table></div><div><h2>");
+    try bi(var html, "Steam Deck 基準比較", "Steam Deck Comparison");
+    try html.write("</h2><dl class='metrics'>");
+    try metric_bi(var html, "最低", "Minimum",
+        deck_evidence(report.minimum.deck_hardware_fit, true),
+        deck_evidence(report.minimum.deck_hardware_fit, false));
+    try metric_bi(var html, "推奨", "Recommended",
+        deck_evidence(report.recommended.deck_hardware_fit, true),
+        deck_evidence(report.recommended.deck_hardware_fit, false));
+    try html.write("</dl></div></section><section><h2>");
+    try bi(var html, "計測根拠", "Measurement Evidence");
+    try html.write("</h2><dl class='metrics evidence'><div><dt>Peak RAM <small>Working Set</small></dt><dd>");
     try html.decimal(gib(sample.peak_working_set_bytes));
     try html.write(" GiB</dd></div><div><dt>Peak RAM <small>Private Commit</small></dt><dd>");
     try html.decimal(gib(sample.peak_private_bytes));
@@ -209,46 +298,72 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
         try html.decimal(gib(vram));
         try html.write(" GiB");
     } else {
-        try html.write("未計測");
+        try bi(var html, "未計測", "Not measured");
     }
-    try html.write("</dd></div><div><dt>FPS <small>");
-    try html.escape(fps_evidence(report.fps_basis));
-    try html.write("</small></dt><dd>");
+    try html.write("</dd></div><div><dt>FPS <small><span data-i18n='ja'>");
+    try html.escape(fps_evidence(report.fps_basis, true));
+    try html.write("</span><span data-i18n='en'>");
+    try html.escape(fps_evidence(report.fps_basis, false));
+    try html.write("</span></small></dt><dd>");
     if report.baseline_fps > 0.0 {
         try html.decimal(report.baseline_fps);
     } else {
-        try html.write("未計測");
+        try bi(var html, "未計測", "Not measured");
     }
     try html.write("</dd></div>");
     if sample.capture_width |w| {
         if sample.capture_height |h| {
             if w > 0 and h > 0 {
-                try html.write("<div><dt>計測解像度</dt><dd>");
+                try html.write("<div><dt>");
+                try bi(var html, "計測解像度", "Capture Resolution");
+                try html.write("</dt><dd>");
                 try html.write_i64(w);
                 try html.write("×");
                 try html.write_i64(h);
                 let pixels = cast<f64>(w) * cast<f64>(h);
                 if pixels > 2073600.0 * 1.08 or pixels < 2073600.0 * 0.92 {
-                    try html.write("（1080p 換算）");
+                    try bi(var html, "（1080p 換算）", " (normalized to 1080p)");
                 }
                 try html.write("</dd></div>");
             }
         }
     }
     if mem::equal_bytes(report.ram_diagnosis, ram_commit_gap) {
-        try metric(var html, "RAM 推定", "Private Commit のピークが Working Set を大きく上回っています。両ティアでコミットの裏付け容量を見込み、余裕率は Working Set にだけ適用します。");
+        try metric_bi(var html, "RAM 推定", "RAM Estimate",
+            "Private Commit のピークが Working Set を大きく上回っています。両ティアでコミットの裏付け容量を見込み、余裕率は Working Set にだけ適用します。",
+            "Peak Private Commit substantially exceeds Working Set. Both tiers budget for commit backing while applying headroom only to Working Set.");
     }
-    try metric(var html, "検出 API", graphics_api(info, true, "未特定"));
-    try metric(var html, "ISA", isa_evidence(info));
-    try html.write("<div><dt>ビルド容量</dt><dd>");
+    try metric_bi(var html, "検出 API", "Detected API",
+        graphics_api(info, true, "未特定"),
+        graphics_api(info, false, "Undetermined"));
+    try metric_bi(var html, "ISA", "ISA",
+        isa_evidence(info, true),
+        isa_evidence(info, false));
+    try html.write("<div><dt>");
+    try bi(var html, "ビルド容量", "Build Size");
+    try html.write("</dt><dd>");
     try html.decimal(gib(info.bytes));
     try html.write(" GiB</dd></div></dl></section>");
-    try html.write("<footer><h2>推定の範囲</h2><p>ストア欄は実機検証の出発点です。計測した場面、解像度、画質とドライバーによって結果は変わります。代表的な高負荷シーンを候補 PC で検証してください。API と ISA は静的解析の手がかりです。</p>");
+    try html.write("<footer><h2>");
+    try bi(var html, "推定の範囲", "Scope of Estimates");
+    try html.write("</h2><p>");
+    try bi(var html,
+        "ストア欄は実機検証の出発点です。計測した場面、解像度、画質とドライバーによって結果は変わります。代表的な高負荷シーンを候補 PC で検証してください。API と ISA は静的解析の手がかりです。",
+        "Store requirements are a starting point for hardware testing. Results vary by scene, resolution, graphics preset, and driver. Verify representative heavy scenes on candidate hardware. API and ISA are static analysis hints.");
+    try html.write("</p>");
     if sample.throttle_pct > 0 or sample.throttle_logical_processors > 0 {
-        try html.write("<p>CPU 制限ありの計測です。CPU 候補と Steam Deck の総合判定を出すには制限なしで再計測してください。</p>");
+        try html.write("<p>");
+        try bi(var html,
+            "CPU 制限ありの計測です。CPU 候補と Steam Deck の総合判定を出すには制限なしで再計測してください。",
+            "Captured with CPU throttling enabled. Re-capture without throttling to produce CPU recommendations and Steam Deck fit.");
+        try html.write("</p>");
     }
     if sample.early_exit or sample.visible_samples == 0 or info.skipped > 0 {
-        try html.write("<p>ゲームが早期終了したか、ウィンドウまたは一部ファイルの観測を確認できませんでした。計測とビルドを確認してください。</p>");
+        try html.write("<p>");
+        try bi(var html,
+            "ゲームが早期終了したか、ウィンドウまたは一部ファイルの観測を確認できませんでした。計測とビルドを確認してください。",
+            "The game exited early, no visible window was observed, or some files were skipped. Check the capture and build.");
+        try html.write("</p>");
     }
     try html.write("</footer>");
     return;
@@ -350,14 +465,15 @@ fn export_report(directory: []u8, info: Inspection, sample: Measurement, report:
 
 fn report_head(var html: Text) -> CliError!void {
     try html.write_line("<!doctype html>");
-    try html.write_line("<html lang='ja'>");
+    try html.write_line("<html lang='ja' data-lang='ja'>");
     try html.write_line("<head>");
     try html.write_line("<meta charset='utf-8'>");
     try html.write_line("<meta name='viewport' content='width=device-width, initial-scale=1'>");
     try html.write_line("<meta http-equiv='Content-Security-Policy' content='default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;'>");
-    try html.write_line("<title>Steam ストア動作環境 · specfloor</title>");
+    try html.write_line("<title>Steam Store Requirements · specfloor</title>");
     try html.write_line("<style>");
     try html.write_line(":root{color-scheme:light;--ink:#111827;--muted:#475569;--paper:#f7f8fa;--line:#dce4ee;--blue:#1456b8;--teal:#087d77}");
+    try html.write_line("html[data-lang=en] [data-i18n=ja],html[data-lang=ja] [data-i18n=en]{display:none!important}");
     try html.write_line("*{box-sizing:border-box}");
     try html.write_line("body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}");
     try html.write_line("main{max-width:1160px;margin:auto;padding:clamp(16px,4vw,48px)}");
@@ -368,6 +484,10 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line("h2{font-size:21px;margin-bottom:.55em}");
     try html.write_line("h3{font-size:18px}");
     try html.write_line(".store{background:#fff;border:1px solid var(--line);border-radius:20px;padding:clamp(16px,3vw,28px);box-shadow:0 10px 28px #1931530a}");
+    try html.write_line(".warn-box{margin-top:20px;padding:16px 20px;background:#fff8e6;border:1px solid #f0d799;border-radius:14px}");
+    try html.write_line(".warn-box h2{font-size:18px;color:#5c4308;margin-bottom:.35em}");
+    try html.write_line(".warn-box p,.warn-box li{color:#5c4308;font-size:15px}");
+    try html.write_line(".warn-box ul{margin:8px 0 0;padding-left:20px}");
     try html.write_line(".store-note{margin:0 0 14px;font-size:15px}");
     try html.write_line(".tabs{display:flex;gap:6px;width:fit-content;background:#eaf1f5;border-radius:12px;padding:4px;margin-bottom:16px}");
     try html.write_line("button{font:inherit;font-weight:650;min-height:44px;padding:5px 14px;border-radius:8px;border:0;cursor:pointer}");
@@ -383,7 +503,7 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line(".copy:hover{background:#13364c}");
     try html.write_line("pre{grid-column:1/-1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:15px}");
     try html.write_line(".status{min-height:1.6em;margin-top:8px;color:var(--blue);font-weight:650}");
-    try html.write_line("main>section:not(.store),footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}");
+    try html.write_line("main>section:not(.store):not(.warn-box),footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}");
     try html.write_line("dl{margin:0}");
     try html.write_line(".metrics{grid-template-columns:repeat(2,minmax(0,1fr))}");
     try html.write_line(".metrics.four,.evidence{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}");
@@ -398,10 +518,10 @@ fn report_head(var html: Text) -> CliError!void {
     try html.write_line("</style>");
     try html.write_line("</head>");
     try html.write_line("<body><main>");
-    try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1>Steam ストア動作環境</h1><p>1080p · 最低 30 FPS ／ 推奨 60 FPS</p></header>");
-    try html.write_line("<section class='store' aria-label='ストア欄のコピー'>");
-    try html.write_line("<p class='store-note'>Steamworks に貼り付けた後、[ ] の欄を実機で確認した内容に置き換えてください。</p>");
-    try html.write_line("<div class='tabs' role='tablist' aria-label='ストア欄の言語'>");
+    try html.write_line("<header class='hero'><div class='brand'>specfloor</div><h1><span data-i18n='ja'>Steam ストア動作環境</span><span data-i18n='en'>Steam Store Requirements</span></h1><p><span data-i18n='ja'>1080p · 最低 30 FPS ／ 推奨 60 FPS</span><span data-i18n='en'>1080p · Minimum 30 FPS / Recommended 60 FPS</span></p></header>");
+    try html.write_line("<section class='store' aria-label='Store requirements'>");
+    try html.write_line("<p class='store-note'><span data-i18n='ja'>Steamworks に貼り付けた後、[ ] の欄を実機で確認した内容に置き換えてください。</span><span data-i18n='en'>After pasting into Steamworks, replace bracketed [ ] fields with hardware-verified values.</span></p>");
+    try html.write_line("<div class='tabs' role='tablist' aria-label='Language'>");
     try html.write_line("<button type='button' id='lang-ja' role='tab' aria-selected='true' aria-controls='ja'>日本語</button>");
     try html.write_line("<button type='button' id='lang-en' role='tab' aria-selected='false' aria-controls='en' tabindex='-1' lang='en'>English</button>");
     try html.write_line("</div><div class='tiers' id='ja' role='tabpanel' aria-labelledby='lang-ja'>");
@@ -420,10 +540,19 @@ fn report_tail(var html: Text) -> CliError!void {
     try html.write_line("    button.tabIndex = active ? 0 : -1;");
     try html.write_line("    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;");
     try html.write_line("  }");
+    try html.write_line("  const lang = tab.id.slice(-2);");
+    try html.write_line("  document.documentElement.dataset.lang = lang;");
+    try html.write_line("  document.documentElement.lang = lang;");
     try html.write_line("  for (const copy of document.querySelectorAll('.copy')) resetCopy(copy);");
     try html.write_line("  statusLine.textContent = '';");
-    try html.write_line("  statusLine.lang = tab.id.slice(-2);");
+    try html.write_line("  statusLine.lang = lang;");
     try html.write_line("}");
+    try html.write_line("const initialLang = new URLSearchParams(window.location.search).get('lang');");
+    try html.write_line("if (initialLang === 'en') activate(document.getElementById('lang-en'));");
+    try html.write_line("window.addEventListener('message', event => {");
+    try html.write_line("  if (event.data === 'lang:en') activate(document.getElementById('lang-en'));");
+    try html.write_line("  if (event.data === 'lang:ja') activate(document.getElementById('lang-ja'));");
+    try html.write_line("});");
     try html.write_line("for (const tab of tabs) {");
     try html.write_line("  tab.addEventListener('click', () => activate(tab));");
     try html.write_line("  tab.addEventListener('keydown', event => {");

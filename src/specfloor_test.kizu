@@ -67,5 +67,15 @@ test "CPU and GPU host matching uses boundaries, longest key, and DXGI VRAM" {
     testing::expect(gpu_index_with_vram("Intel(R) Arc(TM) A750 Graphics", null) == 53);
     testing::expect(cpu_index("AMD FX(tm)-6300 Six-Core Processor") == 62);
     testing::expect(cpu_index("AMD Ryzen 3 1200 Quad-Core Processor") == 63);
+    testing::expect(cpu_index("12th Gen Intel(R) Core(TM) i3-12100F") == 65);
+    testing::expect(cpu_index("Intel(R) Core(TM) i5-14400F") == 69);
+    testing::expect(cpu_index("AMD Ryzen 5 7500F 6-Core Processor") == 77);
     testing::expect(gpu_index_with_vram("AMD Radeon RX 560 Series", null) == 84);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 5060 Ti", null) == 85);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce GTX 970", null) == 86);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 2050 Laptop GPU", null) == 89);
+    testing::expect(gpu_index_with_vram("Intel(R) UHD Graphics 630", null) == 90);
+    testing::expect(gpu_index_with_vram("Intel(R) Arc(TM) B570 Graphics", null) == 94);
+    testing::expect(gpu_index_with_vram("AMD Radeon(TM) Vega 8 Graphics", null) == 97);
+    testing::expect(gpu_index_with_vram("AMD Radeon RX 6800 XT", null) == 103);
 }

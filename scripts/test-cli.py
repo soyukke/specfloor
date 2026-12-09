@@ -207,7 +207,8 @@ with tempfile.TemporaryDirectory() as temp:
     fhd = estimate_case(dict(fps=60.0, frame_mean_ms=16.67, gpu_busy_p90_ms=9.0,
                              peak_dedicated_vram_bytes=2 * gib, capture_width=1920, capture_height=1080))
     assert uhd["recommended"]["gpu"] != fhd["recommended"]["gpu"], (uhd, fhd)
-    assert "3840×2160（1080p 換算）" in (res_out / "specfloor-report.html").read_text(encoding="utf-8")
+    res_html = (res_out / "specfloor-report.html").read_text(encoding="utf-8")
+    assert "3840×2160" in res_html and "1080p 換算" in res_html and "normalized to 1080p" in res_html
 
     spin_busy = estimate_case(committed, cpu_busy_p90_ms=3.2, thread_p90_pct=96.0, effective_threads_p90=1.2)
     assert spin_busy["recommended"]["cpu"] != host and spin_busy["recommended"]["cpu"] != "Needs validation", spin_busy
@@ -230,6 +231,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert laptop_host["recommended"]["cpu"] != "Needs validation", laptop_host
     assert laptop_host["recommended"]["gpu"] != "Needs validation", laptop_host
     assert "Laptop" not in laptop_host["recommended"]["gpu"], laptop_host
+    assert laptop_host["survey_gpu_profiled_pct"] > 40.0, laptop_host
+
+    unmatched_out = root / "unmatched-report"
+    unmatched = estimate_case(dict(cpu="Exotic Custom CPU 9000",
+                                   gpus=["Exotic Custom GPU Z"],
+                                   active_gpu="Exotic Custom GPU Z",
+                                   fps=60.0, gpu_busy_p90_ms=8.0),
+                              "--report-dir", unmatched_out)
+    assert not unmatched["host_cpu_known"] and not unmatched["host_gpu_known"], unmatched
+    unmatched_html = (unmatched_out / "specfloor-report.html").read_text(encoding="utf-8")
+    assert "Exotic Custom CPU 9000" in unmatched_html and "Exotic Custom GPU Z" in unmatched_html
+    assert "Unrecognized host hardware" in unmatched_html and "Bottleneck Diagnosis" in unmatched_html
+
+    cross_high = estimate_case(dict(gpus=["NVIDIA GeForce RTX 4070 Ti SUPER"],
+                                    active_gpu="NVIDIA GeForce RTX 4070 Ti SUPER",
+                                    fps=60.0, gpu_busy_p90_ms=4.5, gpu_engine_p75_pct=45.0,
+                                    peak_gpu_engine_pct=50.0, peak_dedicated_vram_bytes=3 * gib))
+    cross_mid = estimate_case(dict(gpus=["NVIDIA GeForce RTX 4060 Laptop GPU"],
+                                   active_gpu="NVIDIA GeForce RTX 4060 Laptop GPU",
+                                   fps=60.0, gpu_busy_p90_ms=4.5 * (173.0 / 88.0), gpu_engine_p75_pct=65.0,
+                                   peak_gpu_engine_pct=70.0, peak_dedicated_vram_bytes=3 * gib))
+    cross_low = estimate_case(dict(gpus=["NVIDIA GeForce GTX 1650"],
+                                   active_gpu="NVIDIA GeForce GTX 1650",
+                                   fps=30.0, gpu_busy_p90_ms=4.5 * (173.0 / 38.0), gpu_engine_p75_pct=85.0,
+                                   peak_gpu_engine_pct=92.0, peak_dedicated_vram_bytes=3 * gib))
+    assert cross_high["recommended"]["gpu"] == cross_mid["recommended"]["gpu"] == cross_low["recommended"]["gpu"], (cross_high, cross_mid, cross_low)
 
     if sys.platform == "win32":
         fixture = root / "visible-cpu-only.exe"

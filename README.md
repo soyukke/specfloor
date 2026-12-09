@@ -11,10 +11,12 @@ Measure a Windows game and draft its Minimum and Recommended Steam store require
 >
 > - **管理者として起動してください（または計測後に体感 FPS を入力）**: **Specfloor UI.exe** を管理者として起動すると ETW（PresentMon）で表示 FPS を自動計測します。非管理者の場合は GUI の「管理者として再起動」を押すか、計測後の結果画面で **体感 FPS** を入力して再プレイなしで再計算できます。<br>
 >   **Run as Administrator (or enter FPS after capture)**: Running as administrator enables ETW (PresentMon) FPS capture. Without admin rights, click "Restart as Administrator" in the GUI or enter your observed FPS on the results screen to re-estimate without replaying.
-> - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは、先にゲームを起動してから GUI の **「起動中のゲームから選ぶ」**（または CLI の `--pid <PID>`）でアタッチ計測してください。<br>
->   **Steam-restarting / launcher games**: For games that relaunch through Steam, launch the game first and pick it from **"Attach to running game"** in the GUI (or pass `--pid <PID>` in the CLI).
-> - **未対応ハードウェアあり**: 現在は CPU 64 機種・GPU 85 機種（主要デスクトップ＋主要ノート PC GPU / iGPU）に対応し、Steam 貼付欄には Intel / AMD（CPU）および NVIDIA / AMD（GPU）を併記します。未登録の機種では `[検証した機種]` になります（順次拡大中）。<br>
->   **Partial hardware coverage**: Currently recognizes 64 CPUs and 85 GPUs (major desktop + laptop GPUs and iGPUs) and outputs Intel / AMD CPU and NVIDIA / AMD GPU pairs for Steamworks. Unlisted hardware falls back to `[Tested model]`.
+> - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは、起動後に GUI が自動で再起動プロセスを検出してワンクリック計測を案内します。手動で「起動中のゲームから選ぶ」（または CLI の `--pid <PID>`）でアタッチ計測することもできます。<br>
+>   **Steam-restarting / launcher games**: When a game relaunches through Steam, the GUI automatically detects the running window and offers 1-click attach capture. You can also choose **"Attach to running game"** (or pass `--pid <PID>` in the CLI).
+> - **未対応ハードウェアあり**: 現在は CPU 85 機種・GPU 106 機種（主要デスクトップ＋主要ノート PC GPU / iGPU）に対応し、Steam 貼付欄には Intel / AMD（CPU）および NVIDIA / AMD（GPU）を併記します。未登録の機種ではレポート上に検出された機種名を表示します（順次拡大中）。<br>
+>   **Partial hardware coverage**: Currently recognizes 85 CPUs and 106 GPUs (major desktop + laptop GPUs and iGPUs) and outputs Intel / AMD CPU and NVIDIA / AMD GPU pairs for Steamworks. Unlisted hardware is shown explicitly on the report so you can report it via Issues.
+> - **Windows SmartScreen 警告について**: 配布バイナリは未署名のため、初回実行時に「Windows によって PC が保護されました」と表示される場合があります。「詳細情報」→「実行」で起動できます（ソースからビルドすることも可能です）。<br>
+>   **Windows SmartScreen notice**: Release binaries are unsigned, so Windows may show a SmartScreen prompt on first launch ("More info" → "Run anyway", or build from source).
 > - **スクリーニング用の下書きです**: アンチチート・管理者要求ゲーム・一部フレーム上限／スピンウェイト実装では計測できないか過大・過小になる場合があります。公開前に必ず実機と Steam Deck で検証してください。<br>
 >   **Screening draft only**: Anti-cheat, elevated games, or spin-wait frame caps may fail or skew results. Always verify on candidate hardware and Steam Deck before publishing.
 

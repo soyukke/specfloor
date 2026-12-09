@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -29,7 +30,11 @@ public sealed class SpecfloorUi {
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
     readonly bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-    string authority, origin, output, progress, stop, selected, selectedTitle, error;
+    readonly object diagLock = new object();
+    readonly List<string> stderrLines = new List<string>();
+    string authority, origin, output, progress, stop, selected, selectedTitle, error, errorCode, diagnostics;
+    string hostSummary;
+    object relaunchCandidate;
     string phase = "ready";
     int sequence, selectedPid;
     bool closing, visited, picking, timedOut, needsFps;
@@ -285,7 +290,8 @@ public sealed class SpecfloorUi {
             catch (IOException) {}
         }
         SendJson(stream, new {
-            phase, selected, selectedPid, selectedTitle, error, live, picking, sequence, admin, needsFps
+            phase, selected, selectedPid, selectedTitle, error, errorCode, diagnostics, relaunchCandidate,
+            live, picking, sequence, admin, needsFps
         });
     }
 
@@ -336,7 +342,7 @@ public sealed class SpecfloorUi {
         if (picking || capture != null) return;
         if (route == "pick" && phase == "ready") {
             picking = true;
-            error = null;
+            ClearError();
             dialogDone = false;
             var dialog = new Thread(Pick) { IsBackground = true };
             dialog.SetApartmentState(ApartmentState.STA);
@@ -350,10 +356,106 @@ public sealed class SpecfloorUi {
         } else if (route == "reset") {
             phase = "ready";
             needsFps = false;
-            error = null;
+            ClearError();
         } else if (route == "start" && phase == "ready" && selected != null) {
             StartCapture(fields);
         }
+    }
+
+    void ClearError() {
+        error = null;
+        errorCode = null;
+        diagnostics = null;
+        relaunchCandidate = null;
+    }
+
+    void SetError(string code, string message, string diag = null) {
+        errorCode = code;
+        error = message;
+        diagnostics = diag;
+    }
+
+    static string SanitizePath(string text) {
+        if (String.IsNullOrEmpty(text)) return "";
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!String.IsNullOrEmpty(profile)) {
+            text = Regex.Replace(text, Regex.Escape(profile), "%USERPROFILE%", RegexOptions.IgnoreCase);
+        }
+        return text;
+    }
+
+    string QueryHostSummary() {
+        if (hostSummary != null) return hostSummary;
+        var sb = new StringBuilder();
+        try {
+            using (var q = new ManagementObjectSearcher("SELECT Caption FROM Win32_OperatingSystem"))
+            using (var rows = q.Get()) {
+                foreach (ManagementObject row in rows) {
+                    using (row) {
+                        var cap = Convert.ToString(row["Caption"], CultureInfo.InvariantCulture);
+                        if (!String.IsNullOrEmpty(cap)) { sb.AppendLine("os: " + cap.Trim()); break; }
+                    }
+                }
+            }
+            using (var q = new ManagementObjectSearcher("SELECT Name FROM Win32_Processor"))
+            using (var rows = q.Get()) {
+                var names = new List<string>();
+                foreach (ManagementObject row in rows) {
+                    using (row) {
+                        var name = Convert.ToString(row["Name"], CultureInfo.InvariantCulture);
+                        if (!String.IsNullOrEmpty(name)) names.Add(name.Trim());
+                    }
+                }
+                if (names.Count > 0) sb.AppendLine("cpu: " + String.Join(" / ", names.ToArray()));
+            }
+            using (var q = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
+            using (var rows = q.Get()) {
+                var names = new List<string>();
+                foreach (ManagementObject row in rows) {
+                    using (row) {
+                        var name = Convert.ToString(row["Name"], CultureInfo.InvariantCulture);
+                        if (!String.IsNullOrEmpty(name)) names.Add(name.Trim());
+                    }
+                }
+                if (names.Count > 0) sb.AppendLine("gpus: " + String.Join(" / ", names.ToArray()));
+            }
+        } catch {}
+        hostSummary = sb.ToString();
+        return hostSummary;
+    }
+
+    string BuildDiagnostics(int exitCode, string code) {
+        var sb = new StringBuilder();
+        sb.AppendLine("specfloor: v0.3.0");
+        sb.AppendLine("admin: " + (admin ? "true" : "false"));
+        sb.AppendLine("mode: " + (selectedPid > 0 ? "attach" : "launch"));
+        sb.AppendLine("exit_code: " + exitCode.ToString(CultureInfo.InvariantCulture));
+        sb.AppendLine("error_code: " + code);
+        if (!String.IsNullOrEmpty(selected)) sb.AppendLine("exe: " + Path.GetFileName(selected));
+        var host = QueryHostSummary();
+        if (!String.IsNullOrEmpty(host)) sb.Append(host);
+        lock (diagLock) {
+            if (stderrLines.Count > 0) {
+                sb.AppendLine("stderr:");
+                foreach (var line in stderrLines) sb.AppendLine("  " + SanitizePath(line));
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    object FindRelaunchCandidate() {
+        if (String.IsNullOrEmpty(selected)) return null;
+        string targetFile = Path.GetFileName(selected);
+        object filenameMatch = null;
+        foreach (var entry in ListProcesses()) {
+            var dict = json.Deserialize<Dictionary<string, object>>(json.Serialize(entry));
+            var path = dict.ContainsKey("path") ? dict["path"] as string : null;
+            if (String.IsNullOrEmpty(path)) continue;
+            if (String.Equals(path, selected, StringComparison.OrdinalIgnoreCase)) return entry;
+            if (filenameMatch == null && String.Equals(Path.GetFileName(path), targetFile, StringComparison.OrdinalIgnoreCase))
+                filenameMatch = entry;
+        }
+        return filenameMatch;
     }
 
     void SelectPid(Dictionary<string, object> fields) {
@@ -370,30 +472,31 @@ public sealed class SpecfloorUi {
             }
             selectedPid = pid;
             selectedTitle = fields.TryGetValue("title", out rawTitle) ? rawTitle as string : null;
+            relaunchCandidate = null;
         } catch (ArgumentException) {
             selected = null;
             selectedPid = 0;
             selectedTitle = null;
-            error = "選択したゲームはすでに終了しています。一覧を再読み込みしてください。";
+            SetError("pid_exited", "選択したゲームはすでに終了しています。一覧を再読み込みしてください。");
         } catch (InvalidOperationException) {
             selected = null;
             selectedPid = 0;
             selectedTitle = null;
-            error = "選択したゲームを参照できませんでした。";
+            SetError("pid_unreadable", "選択したゲームを参照できませんでした。");
         }
     }
 
     void Elevate() {
         var launcher = Path.Combine(Path.GetDirectoryName(scripts), "Specfloor UI.exe");
         if (!File.Exists(launcher)) {
-            error = "Specfloor UI.exe が見つかりませんでした。管理者として手動起動してください。";
+            SetError("elevate_missing", "Specfloor UI.exe が見つかりませんでした。管理者として手動起動してください。");
             return;
         }
         try {
             using (Process.Start(new ProcessStartInfo(launcher) { UseShellExecute = true, Verb = "runas" })) {}
             closing = true;
         } catch (System.ComponentModel.Win32Exception) {
-            error = "管理者権限での再起動がキャンセルされました。このまま計測して、終了後に体感 FPS を入力することもできます。";
+            SetError("elevate_cancelled", "管理者権限での再起動がキャンセルされました。このまま計測して、終了後に体感 FPS を入力することもできます。");
         }
     }
 
@@ -403,12 +506,12 @@ public sealed class SpecfloorUi {
         double rate;
         if (String.IsNullOrEmpty(fps) || !Double.TryParse(fps, NumberStyles.Float, CultureInfo.InvariantCulture, out rate) ||
             !(rate >= 1 && rate <= 1000)) {
-            error = "FPS は 1〜1000 の数値で入力してください。";
+            SetError("fps_range", "FPS は 1〜1000 の数値で入力してください。");
             return;
         }
         var resultPath = Path.Combine(output, ResultJson);
         if (!File.Exists(resultPath)) {
-            error = "再計算に必要な計測データが見つかりませんでした。";
+            SetError("reestimate_missing", "再計算に必要な計測データが見つかりませんでした。");
             return;
         }
         try {
@@ -425,21 +528,22 @@ public sealed class SpecfloorUi {
             var arguments = "estimate " + Quote(inspPath) + " " + Quote(measPath) +
                 " --assume-fps " + rate.ToString(CultureInfo.InvariantCulture) + " --report-dir " + Quote(nextOut);
             var info = new ProcessStartInfo(cli, arguments) {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             using (var proc = Process.Start(info)) {
                 proc.WaitForExit(15000);
                 if (!proc.HasExited || proc.ExitCode != 0 || !File.Exists(Path.Combine(nextOut, Report))) {
-                    error = "再計算に失敗しました。入力値を確認してください。";
+                    SetError("reestimate_failed", "再計算に失敗しました。入力値を確認してください。");
                     return;
                 }
             }
             output = nextOut;
             needsFps = false;
-            error = null;
+            ClearError();
         } catch (Exception exception) {
             if (!(exception is IOException || exception is ArgumentException || exception is KeyNotFoundException || exception is System.ComponentModel.Win32Exception)) throw;
-            error = "再計算に失敗しました。もう一度お試しください。";
+            SetError("reestimate_failed", "再計算に失敗しました。もう一度お試しください。");
         }
     }
 
@@ -447,7 +551,7 @@ public sealed class SpecfloorUi {
         dialogResult = null;
         try {
             using (var dialog = new OpenFileDialog {
-                Title = "ゲームの .exe を選ぶ", Filter = "ゲームの実行ファイル (*.exe)|*.exe",
+                Title = "Select game .exe", Filter = "Game executable (*.exe)|*.exe",
                 CheckFileExists = true, DereferenceLinks = true, RestoreDirectory = true
             }) {
                 if (dialog.ShowDialog() == DialogResult.OK) dialogResult = dialog.FileName;
@@ -463,10 +567,10 @@ public sealed class SpecfloorUi {
                 new DriveInfo(path.Substring(0, 3)).DriveType == DriveType.Network || !File.Exists(path))
                 throw new ArgumentException();
             selected = Path.GetFullPath(path);
-            error = null;
+            ClearError();
         } catch (Exception exception) {
             if (!(exception is ArgumentException || exception is IOException || exception is NotSupportedException)) throw;
-            error = "この PC にあるゲームの .exe を選んでください。";
+            SetError("invalid_exe", "この PC にあるゲームの .exe を選んでください。");
         }
     }
 
@@ -500,7 +604,8 @@ public sealed class SpecfloorUi {
             if (selectedPid == 0 && fields.TryGetValue("throttle", out raw) && Object.Equals(raw, true))
                 arguments += " --throttle-cpu-pct 50";
             var info = new ProcessStartInfo(Path.Combine(Path.GetDirectoryName(scripts), "specfloor.exe"), arguments) {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             info.EnvironmentVariables["SPECFLOOR_UI_PROGRESS"] = progress;
             info.EnvironmentVariables["SPECFLOOR_UI_CANCEL"] = stop;
@@ -511,20 +616,29 @@ public sealed class SpecfloorUi {
             }
             insufficient = false;
             needsFps = false;
+            lock (diagLock) { stderrLines.Clear(); }
             capture = Process.Start(info);
             capture.ErrorDataReceived += (sender, line) => {
+                if (line.Data == null) return;
                 if (line.Data == "SPECFLOOR_INSUFFICIENT_SAMPLES") insufficient = true;
+                var trimmed = line.Data.Trim();
+                if (trimmed.Length == 0) return;
+                lock (diagLock) {
+                    if (stderrLines.Count >= 20) stderrLines.RemoveAt(0);
+                    stderrLines.Add(trimmed);
+                }
             };
             capture.BeginOutputReadLine();
             capture.BeginErrorReadLine();
             timedOut = false;
             phase = "active";
-            error = null;
+            ClearError();
             deadline = DateTime.UtcNow.AddSeconds(duration + 90);
         } catch (ArgumentException) {
-            error = selectedPid > 0 ? "選択したゲームが見つかりませんでした。起動し直して再選択してください。" : "詳細設定の入力値を確認してください。";
+            if (selectedPid > 0) SetError("pid_missing", "選択したゲームが見つかりませんでした。起動し直して再選択してください。");
+            else SetError("invalid_options", "詳細設定の入力値を確認してください。");
         } catch (System.ComponentModel.Win32Exception) {
-            error = "計測を起動できませんでした。ZIP を展開し直してお試しください。";
+            SetError("launch_failed", "計測を起動できませんでした。ZIP を展開し直してお試しください。");
         }
     }
 
@@ -561,15 +675,28 @@ public sealed class SpecfloorUi {
             return;
         }
         capture.WaitForExit();
+        int exitCode = capture.ExitCode;
         bool cancelled = phase == "stopping";
-        bool success = !cancelled && capture.ExitCode == 0 && File.Exists(Path.Combine(output, Report));
+        bool success = !cancelled && exitCode == 0 && File.Exists(Path.Combine(output, Report));
         capture.Dispose();
         capture = null;
         phase = success ? "done" : "ready";
         needsFps = success && CheckNeedsFps();
-        error = success ? null : timedOut ? "計測が時間内に終わりませんでした。" :
-            cancelled ? "計測を中止しました。" : insufficient ?
-            "ゲーム画面の計測データが足りませんでした。起動後に数秒プレイしてから、ゲームを閉じてください。Steam から起動し直された場合は「起動中のゲームから選ぶ」をお試しください。" :
-            "計測できませんでした。ゲームが起動するか確認してください。";
+        if (success) {
+            ClearError();
+            return;
+        }
+        relaunchCandidate = (!cancelled && selectedPid == 0) ? FindRelaunchCandidate() : null;
+        if (timedOut) {
+            SetError("timeout", "計測が時間内に終わりませんでした。", BuildDiagnostics(exitCode, "timeout"));
+        } else if (cancelled) {
+            SetError("cancelled", "計測を中止しました。");
+        } else if (insufficient) {
+            SetError("insufficient_samples",
+                "ゲーム画面の計測データが足りませんでした。起動後に数秒プレイしてから、ゲームを閉じてください。Steam から起動し直された場合は「起動中のゲームから選ぶ」をお試しください。",
+                BuildDiagnostics(exitCode, "insufficient_samples"));
+        } else {
+            SetError("capture_failed", "計測できませんでした。ゲームが起動するか確認してください。", BuildDiagnostics(exitCode, "capture_failed"));
+        }
     }
 }

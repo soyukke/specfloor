@@ -99,6 +99,14 @@ public sealed class SpecfloorTestStream : Stream {
         var flags = BindingFlags.Instance | BindingFlags.NonPublic;
         return (bool)ui.GetType().GetMethod("CheckNeedsFps", flags).Invoke(ui, null);
     }
+    public static void CallUpdateCapture(object ui) {
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        ui.GetType().GetMethod("UpdateCapture", flags).Invoke(ui, null);
+    }
+    public static void CallSelect(object ui, string path) {
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        ui.GetType().GetMethod("Select", flags).Invoke(ui, new object[] { path });
+    }
 }
 '@
 
@@ -180,9 +188,26 @@ public sealed class SpecfloorTestStream : Stream {
     $badPidBody = (@{ pid = 9999999; path = $selfExe; title = 'Gone' } | ConvertTo-Json -Compress)
     $rBadPid = Invoke-UiHttp -Method 'POST' -Route 'select-pid' -Headers @{ 'X-Specfloor' = '1'; 'Origin' = $origin } -Body $badPidBody
     $stBad = $rBadPid.Body | ConvertFrom-Json
-    if ($stBad.selectedPid -ne 0 -or [string]::IsNullOrEmpty($stBad.error)) {
-        throw ("Expected error for dead PID: " + $rBadPid.Body)
+    if ($stBad.selectedPid -ne 0 -or [string]::IsNullOrEmpty($stBad.error) -or $stBad.errorCode -ne 'pid_exited') {
+        throw ("Expected error/errorCode for dead PID: " + $rBadPid.Body)
     }
+
+    $sanitized = $uiType.GetMethod('SanitizePath', [System.Reflection.BindingFlags]'Static,NonPublic').Invoke($null, [object[]]@([string](Join-Path $env:USERPROFILE 'secret\game.exe')))
+    if ($sanitized -notmatch '%USERPROFILE%') {
+        throw ("SanitizePath did not redact user profile: " + $sanitized)
+    }
+
+    $stderrList = $uiType.GetField('stderrLines', $flags).GetValue($ui)
+    [void]$stderrList.Add((Join-Path $env:USERPROFILE 'Games\demo.exe') + ': sample error line')
+    $uiType.GetField('selected', $flags).SetValue($ui, $selfExe)
+    $diag = $uiType.GetMethod('BuildDiagnostics', $flags).Invoke($ui, [object[]]@([int]4, [string]'insufficient_samples'))
+    if ($diag -notmatch 'specfloor:' -or $diag -notmatch 'error_code: insufficient_samples' -or $diag -notmatch 'os:' -or $diag -notmatch '%USERPROFILE%' -or $diag -match [regex]::Escape($env:USERPROFILE)) {
+        throw ("BuildDiagnostics output invalid or leaked user profile: " + $diag)
+    }
+    $relaunchMethod = $uiType.GetMethod('FindRelaunchCandidate', $flags)
+    $null = $relaunchMethod.Invoke($ui, $null)
+    $stderrList.Clear()
+    $uiType.GetField('selected', $flags).SetValue($ui, $null)
 
     $synthBuild = Join-Path $work 'synth-build'
     New-Item -ItemType Directory -Path $synthBuild | Out-Null
@@ -225,15 +250,15 @@ public sealed class SpecfloorTestStream : Stream {
     if (-not $needs) { throw "Expected CheckNeedsFps() to be true when fps is null" }
     $uiType.GetField('needsFps', $flags).SetValue($ui, $true)
 
-    $rQuery = Invoke-UiHttp -Method 'GET' -Route 'result?seq=1'
-    if ($rQuery.Status -ne 200 -or $rQuery.Body -notmatch '<html') {
-        throw ("GET result?seq=1 failed: " + $rQuery.Status)
+    $rQuery = Invoke-UiHttp -Method 'GET' -Route 'result?seq=1&lang=en'
+    if ($rQuery.Status -ne 200 -or $rQuery.Body -notmatch 'Steam Store Requirements') {
+        throw ("GET result?seq=1&lang=en failed: " + $rQuery.Status)
     }
 
     $rBadFps = Invoke-UiHttp -Method 'POST' -Route 'reestimate' -Headers @{ 'X-Specfloor' = '1'; 'Origin' = $origin } -Body '{"fps":0}'
     $stBadFps = $rBadFps.Body | ConvertFrom-Json
-    if ([string]::IsNullOrEmpty($stBadFps.error) -or $stBadFps.needsFps -ne $true) {
-        throw ("Expected error for fps=0: " + $rBadFps.Body)
+    if ([string]::IsNullOrEmpty($stBadFps.error) -or $stBadFps.errorCode -ne 'fps_range' -or $stBadFps.needsFps -ne $true) {
+        throw ("Expected error/errorCode for fps=0: " + $rBadFps.Body)
     }
 
     $rReest = Invoke-UiHttp -Method 'POST' -Route 'reestimate' -Headers @{ 'X-Specfloor' = '1'; 'Origin' = $origin } -Body '{"fps":60}'
@@ -246,6 +271,206 @@ public sealed class SpecfloorTestStream : Stream {
         throw ("Updated report after reestimate did not contain expected GPU estimate")
     }
     Write-Output '[win] SpecfloorUi HTTP/CSRF/select-pid/reestimate smoke test: PASS'
+
+    $sessionId = (Get-Process -Id $PID).SessionId
+    if ($sessionId -gt 0) {
+        $liveProc = $null
+        $ui2 = $null
+        $ui2Workspace = $null
+        try {
+            $e2eExe = Join-Path $work 'RelaunchFixture.exe'
+            Add-Type -OutputAssembly $e2eExe -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+public sealed class SpecfloorE2EGlForm : Form {
+    [StructLayout(LayoutKind.Sequential)] struct PFD {
+        public ushort nSize, nVersion;
+        public uint dwFlags;
+        public byte iPixelType, cColorBits, cRedBits, cRedShift, cGreenBits, cGreenShift, cBlueBits, cBlueShift;
+        public byte cAlphaBits, cAlphaShift, cAccumBits, cAccumRedBits, cAccumGreenBits, cAccumBlueBits, cAccumAlphaBits;
+        public byte cDepthBits, cStencilBits, cAuxBuffers, iLayerType, bReserved;
+        public uint dwLayerMask, dwVisibleMask, dwDamageMask;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] static extern int ChoosePixelFormat(IntPtr hdc, ref PFD ppfd);
+    [DllImport("gdi32.dll")] static extern bool SetPixelFormat(IntPtr hdc, int iPixelFormat, ref PFD ppfd);
+    [DllImport("gdi32.dll")] static extern bool SwapBuffers(IntPtr hdc);
+    [DllImport("opengl32.dll")] static extern IntPtr wglCreateContext(IntPtr hdc);
+    [DllImport("opengl32.dll")] static extern bool wglMakeCurrent(IntPtr hdc, IntPtr hglrc);
+    [DllImport("opengl32.dll")] static extern bool wglDeleteContext(IntPtr hglrc);
+    [DllImport("opengl32.dll")] static extern void glClearColor(float r, float g, float b, float a);
+    [DllImport("opengl32.dll")] static extern void glClear(uint mask);
+    IntPtr hdc, hglrc;
+    Timer timer;
+    int frame;
+    public SpecfloorE2EGlForm() {
+        Text = "Specfloor Live Relaunch Fixture";
+        ClientSize = new Size(640, 360);
+        StartPosition = FormStartPosition.CenterScreen;
+    }
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        hdc = GetDC(Handle);
+        var pfd = new PFD {
+            nSize = (ushort)Marshal.SizeOf(typeof(PFD)), nVersion = 1, dwFlags = 0x25,
+            iPixelType = 0, cColorBits = 32, cDepthBits = 24
+        };
+        int fmt = ChoosePixelFormat(hdc, ref pfd);
+        if (fmt > 0 && SetPixelFormat(hdc, fmt, ref pfd)) {
+            hglrc = wglCreateContext(hdc);
+            if (hglrc != IntPtr.Zero) wglMakeCurrent(hdc, hglrc);
+        }
+        timer = new Timer { Interval = 16 };
+        timer.Tick += (s, a) => {
+            frame++;
+            double acc = 0;
+            for (int k = 1; k < 2500000; k++) acc += Math.Sqrt(k);
+            if (hglrc != IntPtr.Zero) {
+                glClearColor(0.1f, 0.2f + ((frame + (int)(acc % 7)) % 40) * 0.01f, 0.45f, 1.0f);
+                glClear(0x4000);
+                SwapBuffers(hdc);
+            }
+        };
+        timer.Start();
+    }
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+        if (timer != null) timer.Stop();
+        if (hglrc != IntPtr.Zero) { wglMakeCurrent(IntPtr.Zero, IntPtr.Zero); wglDeleteContext(hglrc); }
+        if (hdc != IntPtr.Zero) ReleaseDC(Handle, hdc);
+        base.OnFormClosed(e);
+    }
+    [STAThread]
+    public static void Main(string[] args) {
+        if (args.Length == 0 || args[0] != "--steam-live") {
+            System.Threading.Thread.Sleep(250);
+            return;
+        }
+        Application.Run(new SpecfloorE2EGlForm());
+    }
+}
+'@
+            $liveProc = Start-Process -FilePath $e2eExe -ArgumentList '--steam-live' -PassThru
+            Start-Sleep -Seconds 2
+            $liveProc.Refresh()
+            if ($liveProc.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Live E2E fixture has no visible window' }
+
+            $ui2 = [SpecfloorTestStream]::CreateUi($uiType, $scriptsDir)
+            $ui2Workspace = $uiType.GetField('workspace', $flags).GetValue($ui2)
+            New-Item -ItemType Directory -Path $ui2Workspace -Force | Out-Null
+            $prefix2 = $uiType.GetField('prefix', $flags).GetValue($ui2)
+            $uiType.GetField('authority', $flags).SetValue($ui2, $authority)
+            $uiType.GetField('origin', $flags).SetValue($ui2, $origin)
+
+            function Invoke-Ui2Http {
+                param([string]$Method, [string]$Route, [string]$Body = '')
+                $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($Body)
+                $sb = New-Object System.Text.StringBuilder
+                [void]$sb.Append($Method + ' ' + $prefix2 + $Route + " HTTP/1.1`r`n")
+                [void]$sb.Append('Host: ' + $authority + "`r`n")
+                [void]$sb.Append("X-Specfloor: 1`r`n")
+                if ($Method -eq 'POST') {
+                    [void]$sb.Append('Origin: ' + $origin + "`r`n")
+                    [void]$sb.Append('Content-Length: ' + $bodyBytes.Length + "`r`n")
+                }
+                [void]$sb.Append("`r`n")
+                $headBytes = [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
+                $req = New-Object byte[] ($headBytes.Length + $bodyBytes.Length)
+                [Array]::Copy($headBytes, 0, $req, 0, $headBytes.Length)
+                [Array]::Copy($bodyBytes, 0, $req, $headBytes.Length, $bodyBytes.Length)
+                $raw = [System.Text.Encoding]::UTF8.GetString([SpecfloorTestStream]::SendRequest($ui2, $req))
+                $split = $raw.IndexOf("`r`n`r`n")
+                return @{ Body = $raw.Substring($split + 4) }
+            }
+
+            [SpecfloorTestStream]::CallSelect($ui2, $e2eExe)
+            $stLaunch = (Invoke-Ui2Http -Method 'POST' -Route 'start' -Body '{"fps":"","throttle":false}').Body | ConvertFrom-Json
+            if ($stLaunch.phase -ne 'active') { throw 'E2E direct launch did not enter active phase' }
+            $waitEnd = (Get-Date).AddSeconds(30)
+            $stFail = $null
+            while ((Get-Date) -lt $waitEnd) {
+                [SpecfloorTestStream]::CallUpdateCapture($ui2)
+                $stFail = (Invoke-Ui2Http -Method 'GET' -Route 'status').Body | ConvertFrom-Json
+                if ($stFail.phase -eq 'ready') { break }
+                Start-Sleep -Milliseconds 250
+            }
+            if ($stFail.phase -ne 'ready' -or $stFail.errorCode -ne 'insufficient_samples') {
+                throw ('E2E expected insufficient_samples after early exit: ' + ($stFail | ConvertTo-Json -Compress))
+            }
+            $jaGame = ([char]0x30B2) + ([char]0x30FC) + ([char]0x30E0)
+            if ([string]::IsNullOrEmpty($stFail.diagnostics) -or $stFail.diagnostics -notmatch 'SPECFLOOR_INSUFFICIENT_SAMPLES' -or $stFail.diagnostics -notmatch [regex]::Escape($jaGame)) {
+                throw ('E2E diagnostics missing UTF-8 stderr: ' + $stFail.diagnostics)
+            }
+            if ($null -eq $stFail.relaunchCandidate -or $stFail.relaunchCandidate.pid -ne $liveProc.Id) {
+                throw ('E2E failed to auto-detect relaunchCandidate: ' + ($stFail | ConvertTo-Json -Compress))
+            }
+            $selJson = (@{ pid = $stFail.relaunchCandidate.pid; path = $stFail.relaunchCandidate.path; title = $stFail.relaunchCandidate.title } | ConvertTo-Json -Compress)
+            $stSel2 = (Invoke-Ui2Http -Method 'POST' -Route 'select-pid' -Body $selJson).Body | ConvertFrom-Json
+            if ($stSel2.selectedPid -ne $liveProc.Id -or $null -ne $stSel2.error) {
+                throw ('E2E one-click select-pid failed: ' + ($stSel2 | ConvertTo-Json -Compress))
+            }
+
+            $hasGpuCounter = $false
+            try {
+                $gpuRows = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -OperationTimeoutSec 3 -ErrorAction Stop)
+                $hasGpuCounter = $gpuRows.Count -gt 0
+            } catch {}
+
+            $stAtt = (Invoke-Ui2Http -Method 'POST' -Route 'start' -Body '{"fps":"","throttle":false}').Body | ConvertFrom-Json
+            if ($stAtt.phase -ne 'active') { throw 'E2E attach capture did not start' }
+            if ($hasGpuCounter) {
+                $sawCap = $false
+                for ($n = 0; $n -lt 30; $n++) {
+                    Start-Sleep -Milliseconds 500
+                    [SpecfloorTestStream]::CallUpdateCapture($ui2)
+                    $stCur = (Invoke-Ui2Http -Method 'GET' -Route 'status').Body | ConvertFrom-Json
+                    if ($stCur.live) {
+                        $lv = $stCur.live | ConvertFrom-Json
+                        if ($lv.stage -eq 'capture' -and $lv.elapsed -ge 4) { $sawCap = $true; break }
+                    }
+                }
+                if (-not $sawCap) { throw 'E2E attach never reached live capture stage' }
+                $null = Invoke-Ui2Http -Method 'POST' -Route 'finish' -Body '{}'
+                $waitDone = (Get-Date).AddSeconds(35)
+                $stFin = $null
+                while ((Get-Date) -lt $waitDone) {
+                    [SpecfloorTestStream]::CallUpdateCapture($ui2)
+                    $stFin = (Invoke-Ui2Http -Method 'GET' -Route 'status').Body | ConvertFrom-Json
+                    if ($stFin.phase -eq 'done' -or $stFin.phase -eq 'ready') { break }
+                    Start-Sleep -Milliseconds 250
+                }
+                if ($stFin.phase -ne 'done') { throw ('E2E attach finish failed: ' + $stFin.error + ' ' + $stFin.diagnostics) }
+                $rFinal = Invoke-Ui2Http -Method 'GET' -Route ('result?seq=' + $stFin.sequence + '&lang=en')
+                if ($rFinal.Body -notmatch 'Steam Store Requirements' -or $rFinal.Body -notmatch ' / AMD ' -or $rFinal.Body -notmatch ' / Radeon ') {
+                    throw 'E2E final HTML missing bilingual headings or vendor-paired models'
+                }
+                Write-Output '[win] Interactive E2E (relaunch detect + UTF-8 diagnostics + ETW GPU attach + bilingual report): PASS'
+            } else {
+                Start-Sleep -Seconds 2
+                $null = Invoke-Ui2Http -Method 'POST' -Route 'cancel' -Body '{}'
+                $waitStop = (Get-Date).AddSeconds(25)
+                while ((Get-Date) -lt $waitStop) {
+                    [SpecfloorTestStream]::CallUpdateCapture($ui2)
+                    $stStop = (Invoke-Ui2Http -Method 'GET' -Route 'status').Body | ConvertFrom-Json
+                    if ($stStop.phase -eq 'ready') { break }
+                    Start-Sleep -Milliseconds 250
+                }
+                if ($liveProc.HasExited) { throw 'E2E cancel unexpectedly killed attached game process' }
+                Write-Output '[win] Interactive E2E (relaunch detect + UTF-8 diagnostics + --pid attach/cancel, no HW GPU): PASS'
+            }
+        } finally {
+            if ($liveProc -and !$liveProc.HasExited) {
+                try { $liveProc.Kill() } catch {}
+            }
+            if ($ui2Workspace -and (Test-Path -LiteralPath $ui2Workspace)) {
+                Remove-Item -LiteralPath $ui2Workspace -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } else {
+        Write-Output '[win] Session 0: skipped interactive relaunch E2E (runs in interactive Windows / CI)'
+    }
 
     $copiedTest = Join-Path $scriptsDir 'test-cli.py'
     Copy-Item -LiteralPath $TestCliPath -Destination $copiedTest -Force
@@ -379,13 +604,11 @@ def run_windows_local(zip_path):
 def run_windows_remote(host, zip_path):
     print(f"==> Run remote Windows smoke test on {host}", flush=True)
     token = uuid.uuid4().hex[:12]
-    remote_dir = f"C:/Windows/Temp/specfloor-stage-{token}"
-    if host:
-        mk = subprocess.run(
-            ["ssh", host, f"powershell -NoProfile -Command \"$d = Join-Path $env:TEMP 'specfloor-stage-{token}'; New-Item -ItemType Directory -Path $d -Force | Out-Null; Write-Output $d\""],
-            capture_output=True, text=True, errors="replace", check=True, timeout=30,
-        )
-        remote_dir = mk.stdout.strip().splitlines()[-1].strip().replace("\\", "/")
+    mk = subprocess.run(
+        ["ssh", host, f"powershell -NoProfile -Command \"$d = Join-Path $env:TEMP 'specfloor-stage-{token}'; New-Item -ItemType Directory -Path $d -Force | Out-Null; Write-Output $d\""],
+        capture_output=True, text=True, errors="replace", check=True, timeout=30,
+    )
+    remote_dir = mk.stdout.strip().splitlines()[-1].strip().replace("\\", "/")
     with tempfile.TemporaryDirectory() as temp:
         script_path = Path(temp) / "smoke.ps1"
         script_path.write_text(WINDOWS_SMOKE_PS1, encoding="utf-8")
@@ -396,6 +619,7 @@ def run_windows_remote(host, zip_path):
             )
             remote_win = remote_dir.replace("/", "\\")
             ps_invoke = (
+                f"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
                 f"& '{remote_win}\\smoke.ps1' "
                 f"-ZipPath '{remote_win}\\{zip_path.name}' "
                 f"-TestCliPath '{remote_win}\\test-cli.py'"

@@ -10,47 +10,68 @@
 <body>
   <header class="top"><div class="top-inner">
     <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>specfloor</div>
-    <button type="button" id="exit" class="quiet">終了</button>
+    <div class="top-controls">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="ui-ja" class="lang-btn" aria-pressed="true">日本語</button>
+        <button type="button" id="ui-en" class="lang-btn" aria-pressed="false">EN</button>
+      </div>
+      <button type="button" id="exit" class="quiet" data-i18n="exit">終了</button>
+    </div>
   </div></header>
   <main>
-    <ol class="steps" aria-label="進行状況">
-      <li aria-current="step"><span>1</span> 準備</li>
-      <li><span>2</span> 計測</li>
-      <li><span>3</span> ストア欄</li>
+    <ol class="steps" aria-label="Progress">
+      <li aria-current="step"><span>1</span> <b data-i18n="step1">準備</b></li>
+      <li><span>2</span> <b data-i18n="step2">計測</b></li>
+      <li><span>3</span> <b data-i18n="step3">ストア欄</b></li>
     </ol>
 
-    <p id="notice" role="status" hidden></p>
+    <div id="notice-box" class="notice-box" hidden>
+      <p id="notice" role="status"></p>
+      <div id="relaunch-bar" class="relaunch-bar" hidden>
+        <p id="relaunch-text"></p>
+        <button type="button" id="relaunch-btn" class="primary" data-i18n="relaunchBtn">この起動中ゲームを計測する</button>
+      </div>
+      <details id="diag-box" class="diag-box" hidden>
+        <summary data-i18n="diagSummary">診断ログを表示（Issue 報告用）</summary>
+        <pre id="diag-text"></pre>
+        <div class="diag-actions">
+          <button type="button" id="copy-diag" class="secondary" data-i18n="copyDiag">診断情報をコピー</button>
+          <span id="copy-diag-status" role="status"></span>
+        </div>
+      </details>
+    </div>
+
     <section id="ready" class="card setup" aria-labelledby="ready-title">
-      <h1 id="ready-title" tabindex="-1">ゲームの動作環境を測る</h1>
-      <p class="intro">Steam ストアに載せる最低・推奨動作環境の下書きを作ります。</p>
+      <h1 id="ready-title" tabindex="-1" data-i18n="readyTitle">ゲームの動作環境を測る</h1>
+      <p class="intro" data-i18n="readyIntro">Steam ストアに載せる最低・推奨動作環境の下書きを作ります。</p>
       <div id="admin-bar" class="admin-bar" hidden>
-        <p><strong>管理者権限なしで起動中</strong>：表示 FPS の自動取得には管理者権限が必要です（このまま測って、終了後に体感 FPS を入力することもできます）。</p>
-        <button type="button" id="elevate" class="secondary">管理者として再起動</button>
+        <p><strong data-i18n="adminTitle">管理者権限なしで起動中</strong><span data-i18n="adminBody">：表示 FPS の自動取得には管理者権限が必要です（このまま測って、終了後に体感 FPS を入力することもできます）。</span></p>
+        <button type="button" id="elevate" class="secondary" data-i18n="elevate">管理者として再起動</button>
       </div>
       <form id="settings">
         <div class="game-box">
           <div class="pick-buttons">
             <button type="button" id="pick" class="primary">ゲームの .exe を選ぶ</button>
-            <button type="button" id="toggle-running" class="secondary">起動中のゲームから選ぶ</button>
+            <button type="button" id="toggle-running" class="secondary" data-i18n="toggleRunning">起動中のゲームから選ぶ</button>
           </div>
           <p id="selected" aria-live="polite">Windows 用のゲームを選んでください</p>
           <div id="running-panel" class="running-panel" hidden>
             <div class="running-head">
-              <span>Steam 連携やランチャー経由のゲームは起動後に選んでください</span>
-              <button type="button" id="refresh-running" class="quiet">再読み込み</button>
+              <span data-i18n="runningHint">Steam 連携やランチャー経由のゲームは起動後に選んでください</span>
+              <button type="button" id="refresh-running" class="quiet" data-i18n="refresh">再読み込み</button>
             </div>
             <div id="running-list" class="running-list"></div>
           </div>
         </div>
         <details id="advanced">
-          <summary>詳細設定</summary>
+          <summary data-i18n="advanced">詳細設定</summary>
           <div class="fields">
-            <label>手動 FPS <span>（未取得時のみ）</span><input id="fps" type="number" min="1" max="1000" step="any" placeholder="任意"></label>
-            <label class="check"><input id="throttle" type="checkbox">CPU を 50% に制限</label>
+            <label><span data-i18n="manualFps">手動 FPS</span> <span data-i18n="manualFpsNote">（未取得時のみ）</span><input id="fps" type="number" min="1" max="1000" step="any" placeholder="任意"></label>
+            <label class="check"><input id="throttle" type="checkbox"><span data-i18n="throttle">CPU を 50% に制限</span></label>
           </div>
         </details>
         <div class="actions">
-          <button type="submit" id="start" class="primary" disabled>計測を始める</button>
+          <button type="submit" id="start" class="primary" disabled data-i18n="start">計測を始める</button>
         </div>
       </form>
     </section>
@@ -58,34 +79,34 @@
     <section id="active" class="card live" aria-labelledby="active-title" hidden>
       <h1 id="active-title" tabindex="-1">計測を準備しています</h1>
       <p id="instruction" class="intro">普段どおりプレイして、ゲームを閉じると結果が出ます。</p>
-      <div class="timer"><strong id="elapsed">00:00</strong><span>経過時間</span></div>
+      <div class="timer"><strong id="elapsed">00:00</strong><span data-i18n="elapsedLabel">経過時間</span></div>
       <dl class="metrics">
         <div><dt>Peak RAM</dt><dd id="ram">—</dd></div>
         <div><dt>Peak VRAM</dt><dd id="vram">—</dd></div>
-        <div><dt>GPU 負荷</dt><dd id="gpu">—</dd></div>
+        <div><dt data-i18n="gpuLoad">GPU 負荷</dt><dd id="gpu">—</dd></div>
         <div><dt>FPS</dt><dd id="live-fps">—</dd></div>
       </dl>
-      <p id="metric-note" class="metric-note">「—」は取得待ちまたは未取得です。</p>
-      <p class="action-note">ここで計測を終えるとゲームも閉じます。中止すると結果は残りません。</p>
+      <p id="metric-note" class="metric-note" data-i18n="metricNote">「—」は取得待ちまたは未取得です。</p>
+      <p class="action-note" data-i18n="actionNote">ここで計測を終えるとゲームも閉じます。中止すると結果は残りません。</p>
       <div class="live-actions">
-        <button type="button" id="finish" class="secondary" disabled>計測を終えて結果を見る</button>
-        <button type="button" id="cancel" class="quiet">中止</button>
+        <button type="button" id="finish" class="secondary" disabled data-i18n="finish">計測を終えて結果を見る</button>
+        <button type="button" id="cancel" class="quiet" data-i18n="cancel">中止</button>
       </div>
     </section>
 
-    <section id="done" aria-label="計測結果" hidden>
-      <h1 id="done-title" tabindex="-1">Steam ストアの動作環境</h1>
+    <section id="done" aria-label="Results" hidden>
+      <h1 id="done-title" tabindex="-1" data-i18n="doneTitle">Steam ストアの動作環境</h1>
       <form id="fps-fix" class="fps-fix" hidden>
-        <p><strong>表示 FPS を自動取得できませんでした</strong>：プレイ中の体感 FPS を入力すると、再プレイなしで CPU・GPU 候補を再計算できます。</p>
+        <p><strong data-i18n="fpsFixTitle">表示 FPS を自動取得できませんでした</strong><span data-i18n="fpsFixBody">：プレイ中の体感 FPS を入力すると、再プレイなしで CPU・GPU 候補を再計算できます。</span></p>
         <div class="fps-fix-row">
-          <input id="reestimate-fps" type="number" min="1" max="1000" step="any" placeholder="例: 60" aria-label="体感 FPS">
-          <button type="submit" id="reestimate-btn" class="primary">この FPS で再計算</button>
+          <input id="reestimate-fps" type="number" min="1" max="1000" step="any" placeholder="例: 60" aria-label="Observed FPS">
+          <button type="submit" id="reestimate-btn" class="primary" data-i18n="reestimateBtn">この FPS で再計算</button>
         </div>
       </form>
-      <iframe id="result" title="Steam ストア動作環境と計測根拠" allow="clipboard-write"></iframe>
+      <iframe id="result" title="Steam Store Requirements" allow="clipboard-write"></iframe>
       <div class="result-actions">
-        <button type="button" id="reset" class="secondary">もう一度測る</button>
-        <a href="download" class="secondary">HTML レポートを保存</a>
+        <button type="button" id="reset" class="secondary" data-i18n="reset">もう一度測る</button>
+        <a href="download" class="secondary" data-i18n="download">HTML レポートを保存</a>
       </div>
     </section>
   </main>
