@@ -44,7 +44,8 @@ $uiWorkspace = $null
 try {
     New-Item -ItemType Directory -Path $work | Out-Null
     $extract = Join-Path $work 'dist'
-    Expand-Archive -LiteralPath $ZipPath -DestinationPath $extract -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $extract)
 
     foreach ($scriptName in @('measure.ps1', 'ui.ps1', 'open-report.ps1')) {
         $scriptPath = Join-Path $extract (Join-Path 'scripts' $scriptName)
