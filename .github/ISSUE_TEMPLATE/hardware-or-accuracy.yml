@@ -1,0 +1,42 @@
+name: 未対応ハードウェア追加・推定精度の報告 / Hardware support or accuracy report
+description: 自分の CPU / GPU をプロファイルに追加してほしい、推定結果が実機とズレているなどの報告
+title: "[Accuracy / Hardware] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        未対応の CPU / GPU（ノート PC 含む）の追加要望や、推定結果と実機・公式要件とのズレの報告はこちらからどうぞ。
+        Request unlisted CPU/GPU profiles (including laptops) or share accuracy feedback against real hardware.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 報告の種類 / Category
+      options:
+        - 未対応の CPU / GPU を追加してほしい（Add CPU / GPU profile）
+        - 推定結果が実機や体感と大きくズレている（Accuracy mismatch）
+        - 機能要望・その他（Feature request / Other）
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: 計測した PC の CPU / GPU（タスクマネージャー等の表記） / Host CPU & GPU
+      placeholder: |
+        CPU: 例）Intel Core i7-13700H
+        GPU: 例）NVIDIA GeForce RTX 4060 Laptop GPU
+    validations:
+      required: true
+
+  - type: textarea
+    id: comparison
+    attributes:
+      label: 推定結果と実機／期待値の差（任意） / Estimated vs Expected (optional)
+      placeholder: |
+        ゲーム名・ジャンル:
+        計測時の解像度・画質: 1920x1080 / 中画質
+        specfloor の出力:
+        実機での動作や期待する要件:

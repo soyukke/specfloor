@@ -1,0 +1,86 @@
+name: ゲームが動かない・計測できない / Game capture failed
+description: ゲームが起動しない、計測が途中で失敗する、結果が [検証した機種] になるなどの報告
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        動かなかったゲームやエラーの報告ありがとうございます。分かる範囲だけで大丈夫です（空欄があっても構いません）。
+        Thanks for reporting! Fill in what you know — partial info is completely fine.
+
+  - type: dropdown
+    id: version
+    attributes:
+      label: specfloor のバージョン / Version
+      options:
+        - v0.2.0
+        - v0.1.1
+        - v0.1.0
+        - ソースからビルド / Built from source
+    validations:
+      required: true
+
+  - type: dropdown
+    id: launch_method
+    attributes:
+      label: 実行方法 / How did you run specfloor?
+      options:
+        - Specfloor UI.exe（通常起動 / Normal）
+        - Specfloor UI.exe（管理者として実行 / As Administrator）
+        - CLI（specfloor.exe run）
+        - CLI（specfloor.exe run --pid）
+        - drop-game-here.bat
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: ゲームエンジン / Game engine
+      options:
+        - Unity
+        - Unreal Engine
+        - Godot
+        - RPG Maker（MV / MZ / VX など）
+        - Electron / NW.js / Web
+        - GameMaker / DXLib / その他 2D
+        - 独自エンジン・不明 / Custom or unknown
+
+  - type: checkboxes
+    id: traits
+    attributes:
+      label: ゲームの特徴（当てはまるものがあれば） / Game traits (optional)
+      options:
+        - label: Steam 連携ビルド（.exe 直接起動で Steam から開き直す / Restarts via Steam）
+        - label: 独自ランチャー・アンチチートあり（Launcher or Anti-Cheat）
+        - label: ゲーム起動時に管理者権限（UAC）を要求する（Requires Admin）
+        - label: ノート PC で計測した（Tested on a laptop）
+
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: 発生した現象・エラーメッセージ / What happened?
+      placeholder: |
+        例:
+        - 「ゲーム画面の計測データが足りませんでした」と出て終了する
+        - CPU / GPU が [検証した機種] になる
+        - ゲームは起動するが計測が終わらない
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: PC 環境（分かる範囲で） / PC specs (optional)
+      placeholder: |
+        OS: Windows 11
+        CPU: Intel Core i5-12400F / AMD Ryzen 7 7800X3D など
+        GPU: NVIDIA GeForce RTX 4060 Laptop GPU など
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 補足・specfloor-result.json の抜粋（任意） / Extra details (optional)
+      placeholder: 画面解像度、使用 API（DX11/DX12/Vulkan/OpenGL）、エラーのスクリーンショットなどがあれば貼り付けてください。
