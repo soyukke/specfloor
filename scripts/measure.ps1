@@ -48,6 +48,7 @@ if ($duration -lt 2 -or $duration -gt 3600 -or $warmup -lt 0 -or $warmup -gt 300
     ($attach -and ($cores -or $percent))) { throw 'Invalid duration, PID, or throttle. Throttle requires launching the process.' }
 
 Add-Type -Path (Join-Path $PSScriptRoot 'WindowsJob.cs')
+$image = [SpecfloorJob]::LongPath($image)
 $cpu = @(Get-CimInstance Win32_Processor)
 $gpus = @(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name)
 $os = Get-CimInstance Win32_OperatingSystem

@@ -11,7 +11,10 @@ import tempfile
 cli = Path(sys.argv[1]).resolve()
 
 def run(*args):
-    return subprocess.run([cli, *args], encoding="utf-8", capture_output=True, check=True, timeout=45).stdout
+    completed = subprocess.run([cli, *args], encoding="utf-8", errors="replace", capture_output=True, timeout=45)
+    if completed.returncode != 0:
+        raise RuntimeError(f"Command failed ({completed.returncode}): {args}\nstdout: {completed.stdout}\nstderr: {completed.stderr}")
+    return completed.stdout
 
 def pe(wide):
     data = bytearray(1024)

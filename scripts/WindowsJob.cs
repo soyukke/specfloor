@@ -129,6 +129,7 @@ public static class SpecfloorJob {
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(SpecfloorHandle process, uint flags, StringBuilder path, ref int length);
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint buffer);
     [DllImport("kernel32.dll", SetLastError=true)] static extern SpecfloorHandle OpenProcess(uint access, bool inherit, uint pid);
 
     static void Check(bool ok) {
@@ -229,5 +230,11 @@ public static class SpecfloorJob {
             Check(QueryFullProcessImageNameW(process, 0, path, ref length));
             return path.ToString();
         }
+    }
+
+    public static string LongPath(string path) {
+        var buffer = new StringBuilder(32768);
+        uint length = GetLongPathNameW(path, buffer, (uint)buffer.Capacity);
+        return length > 0 && length < buffer.Capacity ? buffer.ToString() : path;
     }
 }
