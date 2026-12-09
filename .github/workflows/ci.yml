@@ -1,0 +1,133 @@
+name: CI & Pre-Release Check
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-ci:
+    name: Linux CI (Lint, Unit, TLC, CLI)
+    runs-on: ubuntu-latest
+    env:
+      KIZU_VERSION: "0.24.0"
+      KIZU_SHA256: "c990e680f6c3273e9812938cc407408f075c988c9f0a2e55e6be23e1e7c7a125"
+      TLA_VERSION: "1.7.4"
+      TLA_SHA256: "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install kizu and TLA+ tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tools/kizu" "$RUNNER_TEMP/tools/tlaplus"
+          curl -fsSL "https://github.com/kizu-lang/kizu/releases/download/v${KIZU_VERSION}/kizu-v${KIZU_VERSION}-linux-amd64.tar.gz" -o "$RUNNER_TEMP/kizu.tar.gz"
+          echo "${KIZU_SHA256}  $RUNNER_TEMP/kizu.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kizu.tar.gz" -C "$RUNNER_TEMP/tools/kizu"
+          KIZU_BIN="$(dirname "$(find "$RUNNER_TEMP/tools/kizu" -name kizu -type f | head -n 1)")"
+          KIZU_ROOT="$(dirname "$KIZU_BIN")"
+          echo "$KIZU_BIN" >> "$GITHUB_PATH"
+          echo "KIZU_LIB_DIR=$KIZU_ROOT/lib/kizu" >> "$GITHUB_ENV"
+
+          curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar" -o "$RUNNER_TEMP/tools/tlaplus/tla2tools.jar"
+          echo "${TLA_SHA256}  $RUNNER_TEMP/tools/tlaplus/tla2tools.jar" | sha256sum -c -
+
+      - name: Comment lint, kizu check, lint, test
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/comment-lint.py
+          kizu check .
+          kizu lint .
+          kizu test .
+
+      - name: TLC model check
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/tlc
+          java -Xmx256m -XX:+UseParallelGC -cp "$RUNNER_TEMP/tools/tlaplus/tla2tools.jar" tlc2.TLC -workers 1 -metadir target/tlc -config spec/Specfloor.cfg spec/Specfloor.tla
+
+      - name: Build native CLI and run integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/scripts
+          kizu build --target native --opt -o target/specfloor .
+          cp scripts/measure.ps1 scripts/open-report.ps1 scripts/WindowsJob.cs scripts/ui.ps1 scripts/SpecfloorUi.cs scripts/ui.html scripts/ui.css scripts/ui.js target/scripts/
+          python3 -B scripts/test-cli.py target/specfloor
+
+  windows-release-check:
+    name: Windows Build, ZIP & Smoke Tests
+    runs-on: windows-latest
+    env:
+      KIZU_VERSION: "0.24.0"
+      KIZU_SHA256: "55460a43fb45bd03bd2f39dc6b8f080e45add9c59722b8ac8fff441be8c39879"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install kizu for Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'kizu.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'kizu'
+          Invoke-WebRequest -Uri "https://github.com/kizu-lang/kizu/releases/download/v$($env:KIZU_VERSION)/kizu-v$($env:KIZU_VERSION)-windows-amd64.zip" -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $env:KIZU_SHA256) { throw "kizu SHA-256 mismatch: $actual" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $kizuExe = Get-ChildItem -Path $dir -Filter 'kizu.exe' -Recurse | Select-Object -First 1
+          if (-not $kizuExe) { throw 'kizu.exe not found in archive' }
+          $kizuBin = $kizuExe.DirectoryName
+          $kizuRoot = Split-Path -Parent $kizuBin
+          Add-Content -Path $env:GITHUB_PATH -Value $kizuBin
+          Add-Content -Path $env:GITHUB_ENV -Value ("KIZU_LIB_DIR=" + (Join-Path $kizuRoot 'lib\kizu'))
+
+      - name: Build Windows release ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          kizu check .
+          kizu test .
+          New-Item -ItemType Directory -Path 'target\dist' -Force | Out-Null
+          kizu build --target native --opt -o 'target\dist\specfloor.exe' .
+          $gcc = Get-Command 'x86_64-w64-mingw32-gcc' -ErrorAction SilentlyContinue
+          if (-not $gcc) { $gcc = Get-Command 'gcc' -ErrorAction SilentlyContinue }
+          if (-not $gcc -and (Test-Path 'C:\msys64\mingw64\bin\gcc.exe')) { $gcc = Get-Command 'C:\msys64\mingw64\bin\gcc.exe' }
+          if (-not $gcc) { throw 'MinGW gcc not found' }
+          & $gcc.Source -Os -municode -mwindows -Wl,--no-insert-timestamp -o 'target\dist\Specfloor UI.exe' 'scripts\launch-ui.c'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to compile Specfloor UI.exe' }
+          python -B scripts/dist-win64.py
+          if ($LASTEXITCODE -ne 0) { throw 'dist-win64.py failed' }
+
+      - name: Verify ZIP and run Windows smoke tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B scripts/release-check.py --skip-ci --skip-build --windows-local
+
+      - name: Upload Windows release ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: specfloor-win64
+          path: target/dist/specfloor-win64.zip
+          retention-days: 7

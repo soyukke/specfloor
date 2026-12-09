@@ -1,5 +1,7 @@
 
+import ctypes
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -210,6 +212,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert expanded_host["recommended"]["cpu"] != "Needs validation", expanded_host
     assert expanded_host["recommended"]["gpu"] != "Needs validation", expanded_host
 
+    laptop_host = estimate_case(dict(cpu="13th Gen Intel(R) Core(TM) i7-13700H",
+                                     gpus=["Intel(R) Iris(R) Xe Graphics", "NVIDIA GeForce RTX 4060 Laptop GPU"],
+                                     active_gpu="NVIDIA GeForce RTX 4060 Laptop GPU",
+                                     fps=75.0, gpu_busy_p90_ms=8.5))
+    assert laptop_host["recommended"]["cpu"] != "Needs validation", laptop_host
+    assert laptop_host["recommended"]["gpu"] != "Needs validation", laptop_host
+    assert "Laptop" not in laptop_host["recommended"]["gpu"], laptop_host
+
     if sys.platform == "win32":
         fixture = root / "visible-cpu-only.exe"
         compiler = root / "fixture.ps1"
@@ -233,17 +243,22 @@ public static class Fixture {
 '@
 """, encoding="utf-8")
         subprocess.run(["powershell.exe", "-NoProfile", "-File", compiler, fixture], check=True, timeout=30)
-        common = ["--until-exit", "--max-duration", "15"]
-        rejected_output = root / "rejected"
-        rejected = subprocess.run([cli, "run", fixture, *common, "--no-open", "--out-dir", rejected_output],
-                                  capture_output=True, timeout=40)
-        assert rejected.returncode != 0 and b"SPECFLOOR_INSUFFICIENT_SAMPLES" in rejected.stderr, rejected
-        assert not rejected_output.exists()
-        raw = json.loads(run("measure", "--exe", fixture, *common, "--etw", "off"))
-        assert raw["visible_samples"] >= 3 and raw["fps"] is None
-        allowed = root / "allowed"
-        run("run", fixture, *common, "--etw", "off", "--no-open", "--out-dir", allowed)
-        assert (allowed / "specfloor-result.json").is_file()
+        session_id = ctypes.c_uint(1)
+        ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session_id))
+        if session_id.value > 0:
+            common = ["--until-exit", "--max-duration", "15"]
+            rejected_output = root / "rejected"
+            rejected = subprocess.run([cli, "run", fixture, *common, "--no-open", "--out-dir", rejected_output],
+                                      capture_output=True, timeout=40)
+            assert rejected.returncode != 0 and b"SPECFLOOR_INSUFFICIENT_SAMPLES" in rejected.stderr, rejected
+            assert not rejected_output.exists()
+            raw = json.loads(run("measure", "--exe", fixture, *common, "--etw", "off"))
+            assert raw["visible_samples"] >= 3 and raw["fps"] is None
+            allowed = root / "allowed"
+            run("run", fixture, *common, "--etw", "off", "--no-open", "--out-dir", allowed)
+            assert (allowed / "specfloor-result.json").is_file()
+        else:
+            print("Session 0 detected: skipping interactive MainWindowHandle visibility test")
         attach_dir = root / "計測 fixture"
         attach_dir.mkdir()
         attach_image = attach_dir / "実行.exe"

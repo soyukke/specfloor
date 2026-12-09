@@ -34,3 +34,6 @@ dist-win64:
     kizu build --target native --triple x86_64-windows-gnu --opt -o target/dist/specfloor.exe .
     "${KIZU_MINGW_ROOT:?Set KIZU_MINGW_ROOT to llvm-mingw}/bin/x86_64-w64-mingw32-clang" -Os -municode -mwindows -Wl,--no-insert-timestamp -o "target/dist/Specfloor UI.exe" scripts/launch-ui.c
     python3 -B scripts/dist-win64.py
+
+release-check *args:
+    python3 -B scripts/release-check.py {{args}}
