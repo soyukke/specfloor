@@ -153,6 +153,21 @@ fn store_model(name: []u8, japanese: bool) -> []u8 {
     return name;
 }
 
+fn write_pair(var w: Text, primary: []u8, first: []u8, second: []u8, japanese: bool) -> CliError!void {
+    if mem::equal_bytes(primary, "Needs validation") {
+        try w.write(store_model(primary, japanese));
+        return;
+    }
+    if mem::len(first) > 0 and mem::len(second) > 0 {
+        try w.write(first);
+        try w.write(" / ");
+        try w.write(second);
+        return;
+    }
+    try w.write(store_model(primary, japanese));
+    return;
+}
+
 fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliError!void {
     if japanese {
         try w.write("OS: [検証した Windows バージョン]");
@@ -168,7 +183,8 @@ fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliErr
     } else {
         try w.write("Processor: ");
     }
-    try w.write_line(store_model(t.cpu, japanese));
+    try write_pair(var w, t.cpu, t.cpu_intel, t.cpu_amd, japanese);
+    try w.write_line("");
     if japanese {
         try w.write("メモリー: ");
     } else {
@@ -181,12 +197,12 @@ fn format_tier(var w: Text, t: Tier, japanese: bool, info: Inspection) -> CliErr
     } else {
         try w.write("Graphics: ");
     }
-    try w.write(store_model(t.gpu, japanese));
+    try write_pair(var w, t.gpu, t.gpu_nvidia, t.gpu_amd, japanese);
     if t.dedicated_vram_gib |vram| {
         if vram > 0 {
-            try w.write(" / ");
+            try w.write(if japanese { "（" } else { " (" });
             try w.write_i64(vram);
-            try w.write(" GB VRAM");
+            try w.write(if japanese { " GB VRAM）" } else { " GB VRAM)" });
         }
     }
     try w.write(" / ");

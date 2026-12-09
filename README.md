@@ -13,8 +13,8 @@ Measure a Windows game and draft its Minimum and Recommended Steam store require
 >   **Run as Administrator (or enter FPS after capture)**: Running as administrator enables ETW (PresentMon) FPS capture. Without admin rights, click "Restart as Administrator" in the GUI or enter your observed FPS on the results screen to re-estimate without replaying.
 > - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは、先にゲームを起動してから GUI の **「起動中のゲームから選ぶ」**（または CLI の `--pid <PID>`）でアタッチ計測してください。<br>
 >   **Steam-restarting / launcher games**: For games that relaunch through Steam, launch the game first and pick it from **"Attach to running game"** in the GUI (or pass `--pid <PID>` in the CLI).
-> - **未対応ハードウェアあり**: 現在は CPU 62 機種・GPU 81 機種（主要デスクトップ＋主要ノート PC GPU / iGPU）に対応しています。未登録の機種では `[検証した機種]` になります（順次拡大中）。<br>
->   **Partial hardware coverage**: Currently recognizes 62 CPUs and 81 GPUs (major desktop + laptop GPUs and iGPUs). Unlisted hardware falls back to `[Tested model]`.
+> - **未対応ハードウェアあり**: 現在は CPU 64 機種・GPU 85 機種（主要デスクトップ＋主要ノート PC GPU / iGPU）に対応し、Steam 貼付欄には Intel / AMD（CPU）および NVIDIA / AMD（GPU）を併記します。未登録の機種では `[検証した機種]` になります（順次拡大中）。<br>
+>   **Partial hardware coverage**: Currently recognizes 64 CPUs and 85 GPUs (major desktop + laptop GPUs and iGPUs) and outputs Intel / AMD CPU and NVIDIA / AMD GPU pairs for Steamworks. Unlisted hardware falls back to `[Tested model]`.
 > - **スクリーニング用の下書きです**: アンチチート・管理者要求ゲーム・一部フレーム上限／スピンウェイト実装では計測できないか過大・過小になる場合があります。公開前に必ず実機と Steam Deck で検証してください。<br>
 >   **Screening draft only**: Anti-cheat, elevated games, or spin-wait frame caps may fail or skew results. Always verify on candidate hardware and Steam Deck before publishing.
 

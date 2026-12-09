@@ -65,4 +65,7 @@ test "CPU and GPU host matching uses boundaries, longest key, and DXGI VRAM" {
     testing::expect(gpu_index_with_vram("NVIDIA GeForce MX450 Laptop GPU", null) == -1);
     testing::expect(gpu_index_with_vram("Intel(R) Iris(R) Xe Graphics", null) == 49);
     testing::expect(gpu_index_with_vram("Intel(R) Arc(TM) A750 Graphics", null) == 53);
+    testing::expect(cpu_index("AMD FX(tm)-6300 Six-Core Processor") == 62);
+    testing::expect(cpu_index("AMD Ryzen 3 1200 Quad-Core Processor") == 63);
+    testing::expect(gpu_index_with_vram("AMD Radeon RX 560 Series", null) == 84);
 }

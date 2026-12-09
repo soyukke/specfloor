@@ -78,12 +78,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert unknown["minimum"]["survey_gpu_known_passing_pct"] is None, unknown
     report = json.loads(run("estimate", build, path, "--assume-fps", "60", "--isa", "avx2"))
     assert report["minimum"]["cpu"] == "Intel Core i5-4690K", report
+    assert report["minimum"]["cpu_intel"] == "Intel Core i5-4690K", report
+    assert report["minimum"]["cpu_amd"] == "AMD Ryzen 3 1200", report
+    assert report["minimum"]["gpu_nvidia"] == "GeForce GTX 1650" and report["minimum"]["gpu_amd"] == "Radeon RX 570", report
     assert report["minimum"]["storage_gb"] == 1, report
     assert report["minimum"]["ram_gib"] == 6, report
     assert 0 < report["minimum"]["survey_gpu_known_passing_pct"] <= report["survey_gpu_profiled_pct"]
     assert report["recommended"]["fps_target"] == 60
     assert "最低" in run("estimate", build, path, "--format", "ja")
     assert "Additional Notes" in run("estimate", build, path, "--format", "en")
+    ja_text = run("estimate", build, path, "--assume-fps", "60", "--isa", "avx2", "--format", "ja")
+    en_text = run("estimate", build, path, "--assume-fps", "60", "--isa", "avx2", "--format", "en")
+    assert "Intel Core i5-4690K / AMD Ryzen 3 1200" in ja_text, ja_text
+    assert "GeForce GTX 1650 / Radeon RX 570" in en_text, en_text
     frames_file = root / "frame-times.txt"
     frames_file.write_text("16.67\n" * 120 + "45\n")
     frames = json.loads(run("frames", frames_file))
@@ -125,6 +132,7 @@ with tempfile.TemporaryDirectory() as temp:
     path.write_text(json.dumps(no_gpu))
     cpu_only = json.loads(run("estimate", build, path))
     assert cpu_only["baseline_fps"] == 0 and cpu_only["minimum"]["gpu"] == "Needs validation"
+    assert cpu_only["minimum"]["gpu_nvidia"] == "" and cpu_only["minimum"]["gpu_amd"] == ""
     gib = 1024 ** 3
     dx12 = root / "dx12.inspection.json"
     dx12.write_text(json.dumps({**inspected, "d3d11": False, "d3d12": True, "vulkan": False}))

@@ -81,7 +81,11 @@ struct Cpu {
 pub struct Tier{
     pub fps_target: i64,
     pub cpu: []u8,
+    pub cpu_intel: []u8,
+    pub cpu_amd: []u8,
     pub gpu: []u8,
+    pub gpu_nvidia: []u8,
+    pub gpu_amd: []u8,
     pub ram_gib: i64,
     pub dedicated_vram_gib: ?i64,
     pub storage_gb: i64,
@@ -107,8 +111,8 @@ pub struct Estimate{
     pub limitations: []u8,
 }
 
-const gpu_count = 81;
-const cpu_count = 62;
+const gpu_count = 85;
+const cpu_count = 64;
 
 fn gpu_profile(index: i64) -> Gpu {
     return match index {
@@ -192,7 +196,11 @@ fn gpu_profile(index: i64) -> Gpu {
         77 => Gpu { name: "GeForce RTX 5060 Laptop", key: "rtx 5060", score: 104.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
         78 => Gpu { name: "GeForce RTX 5070 Laptop", key: "rtx 5070", score: 124.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
         79 => Gpu { name: "GeForce RTX 5070 Ti Laptop", key: "rtx 5070 ti", score: 160.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
-        _ => Gpu { name: "GeForce RTX 5080 Laptop", key: "rtx 5080", score: 192.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        80 => Gpu { name: "GeForce RTX 5080 Laptop", key: "rtx 5080", score: 192.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        81 => Gpu { name: "Radeon HD 7750", key: "hd 7750", score: 8.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0, recommend: false, laptop: false },
+        82 => Gpu { name: "Radeon HD 7850", key: "hd 7850", score: 15.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0, recommend: false, laptop: false },
+        83 => Gpu { name: "Radeon RX 460", key: "rx 460", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        _ => Gpu { name: "Radeon RX 560", key: "rx 560", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
     };
 }
 
@@ -259,7 +267,78 @@ fn cpu_profile(index: i64) -> Cpu {
         58 => Cpu { name: "AMD Ryzen 7 6800H", key: "ryzen 7 6800h", single: 84.0, threads: 9.5, cores: 8, isa: 3, recommend: false },
         59 => Cpu { name: "AMD Ryzen 7 7840HS", key: "ryzen 7 7840hs", single: 96.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
         60 => Cpu { name: "AMD Ryzen 7 8845HS", key: "ryzen 7 8845hs", single: 98.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
-        _ => Cpu { name: "AMD Ryzen AI 9 HX 370", key: "ai 9 hx 370", single: 106.0, threads: 13.0, cores: 12, isa: 3, recommend: false },
+        61 => Cpu { name: "AMD Ryzen AI 9 HX 370", key: "ai 9 hx 370", single: 106.0, threads: 13.0, cores: 12, isa: 3, recommend: false },
+        62 => Cpu { name: "AMD FX-6300", key: "fx-6300", single: 35.0, threads: 4.2, cores: 6, isa: 2, recommend: false },
+        _ => Cpu { name: "AMD Ryzen 3 1200", key: "ryzen 3 1200", single: 48.0, threads: 4.0, cores: 4, isa: 3, recommend: false },
+    };
+}
+
+fn cpu_vendor_recommend(index: i64) -> i64 {
+    return match index {
+        0 => 1,
+        1 => 1,
+        2 => 1,
+        3 => 1,
+        4 => 1,
+        6 => 1,
+        15 => 1,
+        17 => 1,
+        9 => 1,
+        21 => 1,
+        22 => 1,
+        24 => 1,
+        25 => 1,
+        62 => 2,
+        63 => 2,
+        5 => 2,
+        26 => 2,
+        7 => 2,
+        8 => 2,
+        31 => 2,
+        10 => 2,
+        12 => 2,
+        11 => 2,
+        _ => 0,
+    };
+}
+
+fn gpu_vendor_recommend(index: i64) -> i64 {
+    return match index {
+        16 => 1,
+        17 => 1,
+        1 => 1,
+        19 => 1,
+        18 => 1,
+        2 => 1,
+        3 => 1,
+        4 => 1,
+        5 => 1,
+        6 => 1,
+        7 => 1,
+        9 => 1,
+        10 => 1,
+        11 => 1,
+        36 => 1,
+        12 => 1,
+        13 => 1,
+        14 => 1,
+        15 => 1,
+        81 => 2,
+        82 => 2,
+        83 => 2,
+        84 => 2,
+        56 => 2,
+        44 => 2,
+        8 => 2,
+        58 => 2,
+        59 => 2,
+        45 => 2,
+        60 => 2,
+        46 => 2,
+        61 => 2,
+        62 => 2,
+        47 => 2,
+        _ => 0,
     };
 }
 
@@ -488,11 +567,15 @@ fn cpu_index(cpu_name: []u8) -> i64 {
             best_len = key_len;
         }
     }
+    if best < 0 and cpu_key_matches(cpu_name, "fx(tm)-6300") {
+        return 62;
+    }
     return best;
 }
 
 fn gpu_index_with_vram(adapter: []u8, vram_bytes: ?i64) -> i64 {
-    let is_laptop = contains(adapter, "laptop") or contains(adapter, "mobile");
+    let clean = if ends(adapter, " series") { adapter[0..(mem::len(adapter) - 7)] } else { adapter };
+    let is_laptop = contains(clean, "laptop") or contains(clean, "mobile");
     var best = -1;
     var best_len = 0;
     for 0..gpu_count |i| {
@@ -501,13 +584,13 @@ fn gpu_index_with_vram(adapter: []u8, vram_bytes: ?i64) -> i64 {
             continue;
         }
         let key_len = mem::len(card.key);
-        let hit = if is_laptop { contains(adapter, card.key) } else { ends(adapter, card.key) };
+        let hit = if is_laptop { contains(clean, card.key) } else { ends(clean, card.key) };
         if key_len > best_len and hit {
             best = i;
             best_len = key_len;
         }
     }
-    if best < 0 and !is_laptop and ends(adapter, "gtx 1060") {
+    if best < 0 and !is_laptop and ends(clean, "gtx 1060") {
         if vram_bytes |bytes| {
             if gib(bytes) < 4.5 {
                 return 4;
@@ -562,29 +645,55 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
         }
     }
     var cpu: []u8 = "Needs validation";
+    var cpu_intel: []u8 = "";
+    var cpu_amd: []u8 = "";
     var cores = 0;
     if cpu_known {
         var lowest_single = 1000000.0;
         var lowest_total = 1000000.0;
+        var intel_single = 1000000.0;
+        var intel_total = 1000000.0;
+        var amd_single = 1000000.0;
+        var amd_total = 1000000.0;
         for 0..cpu_count |i| {
             let candidate = cpu_profile(i);
             let cap = candidate.single * candidate.threads;
-            if candidate.recommend and candidate.isa >= isa and candidate.single >= single_need and cap >= total_need {
-                if candidate.single < lowest_single or (candidate.single == lowest_single and cap < lowest_total) {
-                    cpu = candidate.name;
-                    cores = candidate.cores;
-                    lowest_single = candidate.single;
-                    lowest_total = cap;
+            if candidate.isa >= isa and candidate.single >= single_need and cap >= total_need {
+                if candidate.recommend {
+                    if candidate.single < lowest_single or (candidate.single == lowest_single and cap < lowest_total) {
+                        cpu = candidate.name;
+                        cores = candidate.cores;
+                        lowest_single = candidate.single;
+                        lowest_total = cap;
+                    }
+                }
+                let vendor = cpu_vendor_recommend(i);
+                if vendor == 1 and (candidate.single < intel_single or (candidate.single == intel_single and cap < intel_total)) {
+                    cpu_intel = candidate.name;
+                    intel_single = candidate.single;
+                    intel_total = cap;
+                } else if vendor == 2 and (candidate.single < amd_single or (candidate.single == amd_single and cap < amd_total)) {
+                    cpu_amd = candidate.name;
+                    amd_single = candidate.single;
+                    amd_total = cap;
                 }
             }
+        }
+        if mem::equal_bytes(cpu, "Needs validation") {
+            cpu_intel = "";
+            cpu_amd = "";
         }
     }
     let gpu_need = gpu_score_need(sample, ratio, fps, host_gpu, margin);
     var gpu: []u8 = "Needs validation";
+    var gpu_nvidia: []u8 = "";
+    var gpu_amd: []u8 = "";
     var share: ?f64 = null;
     if gpu_known {
         var sum = 0.0;
         var lowest = 1000000.0;
+        var lowest_nvidia = 1000000.0;
+        var lowest_amd = 1000000.0;
         for 0..gpu_count |i| {
             let card = gpu_profile(i);
             if gpu_fits(card, gpu_need, video_need, info) {
@@ -592,8 +701,20 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
                     gpu = card.name;
                     lowest = card.score;
                 }
+                let vendor = gpu_vendor_recommend(i);
+                if vendor == 1 and card.score < lowest_nvidia {
+                    gpu_nvidia = card.name;
+                    lowest_nvidia = card.score;
+                } else if vendor == 2 and card.score < lowest_amd {
+                    gpu_amd = card.name;
+                    lowest_amd = card.score;
+                }
                 sum = sum + card.share;
             }
+        }
+        if mem::equal_bytes(gpu, "Needs validation") {
+            gpu_nvidia = "";
+            gpu_amd = "";
         }
         share = sum;
     }
@@ -604,7 +725,8 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
             deck = "exceeds modeled resources";
         }
     }
-    return Tier { fps_target: fps, cpu: cpu, gpu: gpu, ram_gib: ram_size(ram_needed),
+    return Tier { fps_target: fps, cpu: cpu, cpu_intel: cpu_intel, cpu_amd: cpu_amd,
+        gpu: gpu, gpu_nvidia: gpu_nvidia, gpu_amd: gpu_amd, ram_gib: ram_size(ram_needed),
         dedicated_vram_gib: video, storage_gb: info.storage_gb, api: graphics_api(info, false, "Confirm runtime graphics API"),
         min_cpu_cores: cores, survey_gpu_known_passing_pct: share,
         survey_windows_core_count_passing_pct: core_share(cores), deck_hardware_fit: deck };
