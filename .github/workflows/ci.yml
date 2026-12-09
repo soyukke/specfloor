@@ -114,7 +114,7 @@ jobs:
           if (-not $gcc) { $gcc = Get-Command 'gcc' -ErrorAction SilentlyContinue }
           if (-not $gcc -and (Test-Path 'C:\msys64\mingw64\bin\gcc.exe')) { $gcc = Get-Command 'C:\msys64\mingw64\bin\gcc.exe' }
           if (-not $gcc) { throw 'MinGW gcc not found' }
-          & $gcc.Source -Os -municode -mwindows -Wl,--no-insert-timestamp -o 'target\dist\Specfloor UI.exe' 'scripts\launch-ui.c'
+          & $gcc.Source -Os -municode -mwindows '-Wl,--no-insert-timestamp' -o 'target\dist\Specfloor UI.exe' 'scripts\launch-ui.c'
           if ($LASTEXITCODE -ne 0) { throw 'Failed to compile Specfloor UI.exe' }
           python -B scripts/dist-win64.py
           if ($LASTEXITCODE -ne 0) { throw 'dist-win64.py failed' }
