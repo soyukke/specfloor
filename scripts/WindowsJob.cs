@@ -228,7 +228,7 @@ public static class SpecfloorJob {
             var path = new StringBuilder(32768);
             int length = path.Capacity;
             Check(QueryFullProcessImageNameW(process, 0, path, ref length));
-            return path.ToString();
+            return LongPath(path.ToString());
         }
     }
 
