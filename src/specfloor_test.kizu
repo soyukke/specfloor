@@ -51,10 +51,18 @@ test "build_root climbs out of nested binary folders safely" {
 
 test "CPU and GPU host matching uses boundaries, longest key, and DXGI VRAM" {
     testing::expect(cpu_index("AMD Ryzen 5 5600X 6-Core Processor") == 28);
-    testing::expect(cpu_index("AMD Ryzen 5 5600G with Radeon Graphics") == -1);
+    testing::expect(cpu_index("AMD Ryzen 5 5600G with Radeon Graphics") == 35);
+    testing::expect(cpu_index("AMD Ryzen 5 5600Z Unknown") == -1);
     testing::expect(cpu_index("12th Gen Intel(R) Core(TM) i5-12400F") == 9);
+    testing::expect(cpu_index("13th Gen Intel(R) Core(TM) i7-13700H") == 47);
+    testing::expect(cpu_index("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics") == 59);
     testing::expect(gpu_index_with_vram("NVIDIA GeForce GTX 1060", 3221225472) == 4);
     testing::expect(gpu_index_with_vram("NVIDIA GeForce GTX 1060", 6442450944) == 5);
     testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 4070 SUPER", null) == 37);
     testing::expect(gpu_index_with_vram("AMD Radeon RX 7800 XT", null) == 46);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 4060 Laptop GPU", null) == 73);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 3050 Ti Laptop GPU", null) == 67);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce MX450 Laptop GPU", null) == -1);
+    testing::expect(gpu_index_with_vram("Intel(R) Iris(R) Xe Graphics", null) == 49);
+    testing::expect(gpu_index_with_vram("Intel(R) Arc(TM) A750 Graphics", null) == 53);
 }

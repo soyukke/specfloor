@@ -6,6 +6,7 @@ using System.IO;
 using System.Management;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -14,15 +15,24 @@ using System.Windows.Forms;
 public sealed class SpecfloorUi {
     const string Policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     const string Report = "specfloor-report.html";
+    const string ResultJson = "specfloor-result.json";
+    static readonly HashSet<string> IgnoredProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "explorer", "msedge", "chrome", "firefox", "opera", "brave", "powershell", "pwsh", "cmd",
+        "windowsterminal", "conhost", "steam", "steamwebhelper", "specfloor", "specfloor ui",
+        "applicationframehost", "textinputhost", "systemsettings", "taskmgr", "code", "devenv",
+        "discord", "slack", "notepad", "searchhost", "shellexperiencehost", "startmenuexperiencehost",
+        "lockapp", "nvidia overlay", "obs64"
+    };
     readonly string scripts;
     readonly string workspace;
     readonly string prefix = "/" + Guid.NewGuid().ToString("N") + "/";
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
-    string authority, origin, output, progress, stop, selected, error;
+    readonly bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    string authority, origin, output, progress, stop, selected, selectedTitle, error;
     string phase = "ready";
-    int sequence;
-    bool closing, visited, picking, timedOut;
+    int sequence, selectedPid;
+    bool closing, visited, picking, timedOut, needsFps;
     DateTime opened, heartbeat, deadline, stopDeadline, nextEdgeCheck;
     bool observedEdgeWindow;
     Process edge, capture;
@@ -61,7 +71,11 @@ public sealed class SpecfloorUi {
                 UpdateCapture();
                 if (picking && dialogDone) {
                     picking = false;
-                    if (dialogResult != null) Select(dialogResult);
+                    if (dialogResult != null) {
+                        selectedPid = 0;
+                        selectedTitle = null;
+                        Select(dialogResult);
+                    }
                     heartbeat = DateTime.UtcNow;
                 }
                 var now = DateTime.UtcNow;
@@ -207,6 +221,8 @@ public sealed class SpecfloorUi {
             return;
         }
         string route = request[1].Substring(prefix.Length);
+        int queryAt = route.IndexOf('?');
+        if (queryAt >= 0) route = route.Substring(0, queryAt);
         string source, token;
         bool appRequest = headers.TryGetValue("X-Specfloor", out token) && token == "1";
         if (request[0] == "GET") {
@@ -220,6 +236,11 @@ public sealed class SpecfloorUi {
                 heartbeat = DateTime.UtcNow;
                 visited = true;
                 Status(stream);
+                return;
+            }
+            if (appRequest && route == "processes") {
+                heartbeat = DateTime.UtcNow;
+                SendJson(stream, new { processes = ListProcesses() });
                 return;
             }
             if ((route == "result" || route == "download") && phase == "done") {
@@ -263,7 +284,43 @@ public sealed class SpecfloorUi {
             try { live = File.ReadAllText(progress); }
             catch (IOException) {}
         }
-        SendJson(stream, new { phase, selected, error, live, picking, sequence });
+        SendJson(stream, new {
+            phase, selected, selectedPid, selectedTitle, error, live, picking, sequence, admin, needsFps
+        });
+    }
+
+    List<object> ListProcesses() {
+        var paths = new Dictionary<int, string>();
+        try {
+            using (var query = new ManagementObjectSearcher("SELECT ProcessId,ExecutablePath FROM Win32_Process"))
+            using (var rows = query.Get()) {
+                foreach (ManagementObject row in rows) {
+                    using (row) {
+                        var exe = row["ExecutablePath"] as string;
+                        if (!String.IsNullOrEmpty(exe)) paths[Convert.ToInt32(row["ProcessId"])] = exe;
+                    }
+                }
+            }
+        } catch (ManagementException) {}
+        catch (UnauthorizedAccessException) {}
+        var list = new List<object>();
+        int selfPid = Process.GetCurrentProcess().Id;
+        foreach (var proc in Process.GetProcesses()) {
+            using (proc) {
+                try {
+                    if (proc.Id == selfPid || proc.MainWindowHandle == IntPtr.Zero) continue;
+                    string title = (proc.MainWindowTitle ?? "").Trim();
+                    if (title.Length == 0 || IgnoredProcesses.Contains(proc.ProcessName)) continue;
+                    string exe;
+                    if (!paths.TryGetValue(proc.Id, out exe) || exe.Length < 4 || exe[1] != ':' || exe[2] != '\\' ||
+                        !String.Equals(Path.GetExtension(exe), ".exe", StringComparison.OrdinalIgnoreCase) ||
+                        !File.Exists(exe)) continue;
+                    list.Add(new { pid = proc.Id, name = proc.ProcessName, title, path = exe });
+                } catch (InvalidOperationException) {}
+                catch (System.ComponentModel.Win32Exception) {}
+            }
+        }
+        return list;
     }
 
     void Apply(string route, Dictionary<string, object> fields) {
@@ -284,11 +341,105 @@ public sealed class SpecfloorUi {
             var dialog = new Thread(Pick) { IsBackground = true };
             dialog.SetApartmentState(ApartmentState.STA);
             dialog.Start();
+        } else if (route == "select-pid" && phase == "ready") {
+            SelectPid(fields);
+        } else if (route == "elevate" && phase == "ready" && !admin) {
+            Elevate();
+        } else if (route == "reestimate" && phase == "done") {
+            Reestimate(fields);
         } else if (route == "reset") {
             phase = "ready";
+            needsFps = false;
             error = null;
         } else if (route == "start" && phase == "ready" && selected != null) {
             StartCapture(fields);
+        }
+    }
+
+    void SelectPid(Dictionary<string, object> fields) {
+        object rawPid, rawPath, rawTitle;
+        if (!fields.TryGetValue("pid", out rawPid) || !fields.TryGetValue("path", out rawPath)) return;
+        int pid;
+        if (!Int32.TryParse(Convert.ToString(rawPid, CultureInfo.InvariantCulture), NumberStyles.None,
+            CultureInfo.InvariantCulture, out pid) || pid <= 0) return;
+        Select(rawPath as string);
+        if (error != null) return;
+        try {
+            using (var proc = Process.GetProcessById(pid)) {
+                if (proc.HasExited) throw new ArgumentException();
+            }
+            selectedPid = pid;
+            selectedTitle = fields.TryGetValue("title", out rawTitle) ? rawTitle as string : null;
+        } catch (ArgumentException) {
+            selected = null;
+            selectedPid = 0;
+            selectedTitle = null;
+            error = "選択したゲームはすでに終了しています。一覧を再読み込みしてください。";
+        } catch (InvalidOperationException) {
+            selected = null;
+            selectedPid = 0;
+            selectedTitle = null;
+            error = "選択したゲームを参照できませんでした。";
+        }
+    }
+
+    void Elevate() {
+        var launcher = Path.Combine(Path.GetDirectoryName(scripts), "Specfloor UI.exe");
+        if (!File.Exists(launcher)) {
+            error = "Specfloor UI.exe が見つかりませんでした。管理者として手動起動してください。";
+            return;
+        }
+        try {
+            using (Process.Start(new ProcessStartInfo(launcher) { UseShellExecute = true, Verb = "runas" })) {}
+            closing = true;
+        } catch (System.ComponentModel.Win32Exception) {
+            error = "管理者権限での再起動がキャンセルされました。このまま計測して、終了後に体感 FPS を入力することもできます。";
+        }
+    }
+
+    void Reestimate(Dictionary<string, object> fields) {
+        object raw;
+        string fps = fields.TryGetValue("fps", out raw) ? Convert.ToString(raw, CultureInfo.InvariantCulture) : "";
+        double rate;
+        if (String.IsNullOrEmpty(fps) || !Double.TryParse(fps, NumberStyles.Float, CultureInfo.InvariantCulture, out rate) ||
+            !(rate >= 1 && rate <= 1000)) {
+            error = "FPS は 1〜1000 の数値で入力してください。";
+            return;
+        }
+        var resultPath = Path.Combine(output, ResultJson);
+        if (!File.Exists(resultPath)) {
+            error = "再計算に必要な計測データが見つかりませんでした。";
+            return;
+        }
+        try {
+            var bundle = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(resultPath, Encoding.UTF8));
+            var root = Path.Combine(workspace, (++sequence).ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(root);
+            var inspPath = Path.Combine(root, "inspection.json");
+            var measPath = Path.Combine(root, "measurement.json");
+            var nextOut = Path.Combine(root, "report");
+            var utf8 = new UTF8Encoding(false);
+            File.WriteAllText(inspPath, json.Serialize(bundle["inspection"]), utf8);
+            File.WriteAllText(measPath, json.Serialize(bundle["measurement"]), utf8);
+            var cli = Path.Combine(Path.GetDirectoryName(scripts), "specfloor.exe");
+            var arguments = "estimate " + Quote(inspPath) + " " + Quote(measPath) +
+                " --assume-fps " + rate.ToString(CultureInfo.InvariantCulture) + " --report-dir " + Quote(nextOut);
+            var info = new ProcessStartInfo(cli, arguments) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            using (var proc = Process.Start(info)) {
+                proc.WaitForExit(15000);
+                if (!proc.HasExited || proc.ExitCode != 0 || !File.Exists(Path.Combine(nextOut, Report))) {
+                    error = "再計算に失敗しました。入力値を確認してください。";
+                    return;
+                }
+            }
+            output = nextOut;
+            needsFps = false;
+            error = null;
+        } catch (Exception exception) {
+            if (!(exception is IOException || exception is ArgumentException || exception is KeyNotFoundException || exception is System.ComponentModel.Win32Exception)) throw;
+            error = "再計算に失敗しました。もう一度お試しください。";
         }
     }
 
@@ -327,6 +478,15 @@ public sealed class SpecfloorUi {
             double rate = 0;
             if (!String.IsNullOrEmpty(fps) && (!Double.TryParse(fps, NumberStyles.Float, CultureInfo.InvariantCulture, out rate) ||
                 !(rate >= 1 && rate <= 1000))) throw new ArgumentException();
+            if (selectedPid > 0) {
+                try {
+                    using (var proc = Process.GetProcessById(selectedPid)) {
+                        if (proc.HasExited) throw new ArgumentException();
+                    }
+                } catch (InvalidOperationException) {
+                    throw new ArgumentException();
+                }
+            }
             var root = Path.Combine(workspace, (++sequence).ToString(CultureInfo.InvariantCulture));
             Directory.CreateDirectory(root);
             output = Path.Combine(root, "report");
@@ -335,8 +495,9 @@ public sealed class SpecfloorUi {
             finish = Path.Combine(root, "finish");
             var arguments = "run " + Quote(selected) + " --until-exit --max-duration " + duration.ToString(CultureInfo.InvariantCulture) +
                 " --no-open --out-dir " + Quote(output);
+            if (selectedPid > 0) arguments += " --pid " + selectedPid.ToString(CultureInfo.InvariantCulture);
             if (rate != 0) arguments += " --fps " + rate.ToString(CultureInfo.InvariantCulture);
-            if (fields.TryGetValue("throttle", out raw) && Object.Equals(raw, true))
+            if (selectedPid == 0 && fields.TryGetValue("throttle", out raw) && Object.Equals(raw, true))
                 arguments += " --throttle-cpu-pct 50";
             var info = new ProcessStartInfo(Path.Combine(Path.GetDirectoryName(scripts), "specfloor.exe"), arguments) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
@@ -349,6 +510,7 @@ public sealed class SpecfloorUi {
                 info.EnvironmentVariables["SPECFLOOR_UI_OWNER_TICKS"] = self.StartTime.Ticks.ToString(CultureInfo.InvariantCulture);
             }
             insufficient = false;
+            needsFps = false;
             capture = Process.Start(info);
             capture.ErrorDataReceived += (sender, line) => {
                 if (line.Data == "SPECFLOOR_INSUFFICIENT_SAMPLES") insufficient = true;
@@ -360,7 +522,7 @@ public sealed class SpecfloorUi {
             error = null;
             deadline = DateTime.UtcNow.AddSeconds(duration + 90);
         } catch (ArgumentException) {
-            error = "詳細設定の入力値を確認してください。";
+            error = selectedPid > 0 ? "選択したゲームが見つかりませんでした。起動し直して再選択してください。" : "詳細設定の入力値を確認してください。";
         } catch (System.ComponentModel.Win32Exception) {
             error = "計測を起動できませんでした。ZIP を展開し直してお試しください。";
         }
@@ -371,6 +533,19 @@ public sealed class SpecfloorUi {
         File.WriteAllBytes(stop, new byte[0]);
         phase = "stopping";
         stopDeadline = DateTime.UtcNow.AddSeconds(25);
+    }
+
+    bool CheckNeedsFps() {
+        try {
+            var resultPath = Path.Combine(output, ResultJson);
+            if (!File.Exists(resultPath)) return false;
+            var bundle = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(resultPath, Encoding.UTF8));
+            var est = bundle["estimate"] as Dictionary<string, object>;
+            if (est == null || !est.ContainsKey("baseline_fps")) return false;
+            return Convert.ToDouble(est["baseline_fps"], CultureInfo.InvariantCulture) <= 0.0;
+        } catch {
+            return false;
+        }
     }
 
     void UpdateCapture() {
@@ -391,9 +566,10 @@ public sealed class SpecfloorUi {
         capture.Dispose();
         capture = null;
         phase = success ? "done" : "ready";
+        needsFps = success && CheckNeedsFps();
         error = success ? null : timedOut ? "計測が時間内に終わりませんでした。" :
             cancelled ? "計測を中止しました。" : insufficient ?
-            "ゲーム画面の計測データが足りませんでした。起動後に数秒プレイしてから、ゲームを閉じてください。Steam から起動し直された場合は CLI の run --until-exit --pid で計測できます。" :
+            "ゲーム画面の計測データが足りませんでした。起動後に数秒プレイしてから、ゲームを閉じてください。Steam から起動し直された場合は「起動中のゲームから選ぶ」をお試しください。" :
             "計測できませんでした。ゲームが起動するか確認してください。";
     }
 }

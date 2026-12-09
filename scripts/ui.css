@@ -36,6 +36,20 @@ h1 { font-size: clamp(25px, 4vw, 37px); line-height: 1.26; letter-spacing: -.035
 .game-box { padding: 25px 15px 19px; background: #f1f6fc; border: 1px solid #dce8f8; border-radius: 14px; }
 .game-box p { margin-top: 10px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .game-box.chosen p { color: var(--ink); font-weight: 700; }
+.pick-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.admin-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; text-align: left; margin: 0 0 18px; padding: 12px 15px; background: #fff8e6; border: 1px solid #f0d799; border-radius: 12px; font-size: 14px; }
+.admin-bar p { flex: 1 1 280px; color: #5c4308; }
+.running-panel { margin-top: 14px; padding-top: 12px; border-top: 1px solid #d2e1f5; text-align: left; }
+.running-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.running-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+.running-item { width: 100%; justify-content: space-between; text-align: left; background: #fff; border: 1px solid #cbd8e9; color: var(--ink); font-size: 14px; gap: 8px; }
+.running-item:hover { background: #edf4ff; border-color: var(--blue); }
+.running-item small { color: var(--muted); font-weight: 400; }
+.running-empty { font-size: 13px; color: var(--muted); padding: 8px 4px; }
+.fps-fix { margin: 14px 0 6px; padding: 14px 16px; background: #fff8e6; border: 1px solid #f0d799; border-radius: 12px; display: grid; gap: 10px; }
+.fps-fix p { font-size: 14px; color: #5c4308; }
+.fps-fix-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fps-fix-row input { width: 140px; margin-top: 0; }
 button, .secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid transparent; border-radius: 9px; padding: 8px 16px; font: inherit; font-weight: 670; text-decoration: none; cursor: pointer; }
 button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid #087d77; outline-offset: 3px; }
 .primary { color: #fff; background: var(--blue); }

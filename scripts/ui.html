@@ -23,10 +23,24 @@
     <section id="ready" class="card setup" aria-labelledby="ready-title">
       <h1 id="ready-title" tabindex="-1">ゲームの動作環境を測る</h1>
       <p class="intro">Steam ストアに載せる最低・推奨動作環境の下書きを作ります。</p>
+      <div id="admin-bar" class="admin-bar" hidden>
+        <p><strong>管理者権限なしで起動中</strong>：表示 FPS の自動取得には管理者権限が必要です（このまま測って、終了後に体感 FPS を入力することもできます）。</p>
+        <button type="button" id="elevate" class="secondary">管理者として再起動</button>
+      </div>
       <form id="settings">
         <div class="game-box">
-          <button type="button" id="pick" class="primary">ゲームの .exe を選ぶ</button>
+          <div class="pick-buttons">
+            <button type="button" id="pick" class="primary">ゲームの .exe を選ぶ</button>
+            <button type="button" id="toggle-running" class="secondary">起動中のゲームから選ぶ</button>
+          </div>
           <p id="selected" aria-live="polite">Windows 用のゲームを選んでください</p>
+          <div id="running-panel" class="running-panel" hidden>
+            <div class="running-head">
+              <span>Steam 連携やランチャー経由のゲームは起動後に選んでください</span>
+              <button type="button" id="refresh-running" class="quiet">再読み込み</button>
+            </div>
+            <div id="running-list" class="running-list"></div>
+          </div>
         </div>
         <details id="advanced">
           <summary>詳細設定</summary>
@@ -61,6 +75,13 @@
 
     <section id="done" aria-label="計測結果" hidden>
       <h1 id="done-title" tabindex="-1">Steam ストアの動作環境</h1>
+      <form id="fps-fix" class="fps-fix" hidden>
+        <p><strong>表示 FPS を自動取得できませんでした</strong>：プレイ中の体感 FPS を入力すると、再プレイなしで CPU・GPU 候補を再計算できます。</p>
+        <div class="fps-fix-row">
+          <input id="reestimate-fps" type="number" min="1" max="1000" step="any" placeholder="例: 60" aria-label="体感 FPS">
+          <button type="submit" id="reestimate-btn" class="primary">この FPS で再計算</button>
+        </div>
+      </form>
       <iframe id="result" title="Steam ストア動作環境と計測根拠" allow="clipboard-write"></iframe>
       <div class="result-actions">
         <button type="button" id="reset" class="secondary">もう一度測る</button>

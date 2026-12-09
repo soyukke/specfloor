@@ -4,6 +4,8 @@ const setup = byId('settings');
 const pick = byId('pick');
 const start = byId('start');
 const report = byId('result');
+const runningPanel = byId('running-panel');
+const runningList = byId('running-list');
 let shown;
 let resultSequence;
 let pending = false;
@@ -22,7 +24,8 @@ async function request(route, data) {
   const response = await fetch(route, options);
   if (!response.ok) throw new Error('Request failed');
   const state = await response.json();
-  if (id === latest && !closed && route !== 'exit') show(state);
+  if (id === latest && !closed && route !== 'exit' && route !== 'elevate') show(state);
+  return state;
 }
 
 function notify(message) {
@@ -71,19 +74,27 @@ function show(state) {
     else steps[i].removeAttribute('aria-current');
   });
   notify(state.error);
+  byId('admin-bar').hidden = Boolean(state.admin);
   const file = state.selected ? state.selected.split('\\').pop() : null;
+  const attached = state.selectedPid > 0;
   pick.disabled = state.picking;
   pick.classList.toggle('primary', !file);
   pick.classList.toggle('secondary', Boolean(file));
   pick.textContent = state.picking ? 'ファイル選択中' : file ? '別の .exe を選ぶ' : 'ゲームの .exe を選ぶ';
-  byId('selected').textContent = file || 'Windows 用のゲームを選んでください';
+  const label = attached
+    ? '起動中にアタッチ: ' + (state.selectedTitle || file) + ' (PID ' + state.selectedPid + ')'
+    : file || 'Windows 用のゲームを選んでください';
+  byId('selected').textContent = label;
   byId('selected').title = state.selected || '';
   byId('selected').parentElement.classList.toggle('chosen', Boolean(file));
+  byId('throttle').disabled = attached;
+  if (attached) byId('throttle').checked = false;
   start.disabled = !file || state.picking;
+  byId('fps-fix').hidden = !(stage === 'done' && state.needsFps);
   if (stage === 'active') renderLive(state);
   if (stage === 'done' && resultSequence !== state.sequence) {
     resultSequence = state.sequence;
-    report.src = 'result';
+    report.src = 'result?seq=' + encodeURIComponent(String(state.sequence));
   }
   if (changed && stage !== 'done') {
     reportObserver?.disconnect();
@@ -95,11 +106,54 @@ function show(state) {
   }
 }
 
+async function loadProcesses() {
+  runningList.textContent = '';
+  const loading = document.createElement('div');
+  loading.className = 'running-empty';
+  loading.textContent = '起動中のウィンドウを取得しています…';
+  runningList.append(loading);
+  try {
+    const response = await fetch('processes', { headers: { 'X-Specfloor': '1' }, cache: 'no-store' });
+    if (!response.ok) throw new Error('Failed');
+    const payload = await response.json();
+    const items = Array.isArray(payload.processes) ? payload.processes : [];
+    runningList.textContent = '';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'running-empty';
+      empty.textContent = '対象にできる起動中のゲームが見つかりませんでした。先にゲームを起動してから再読み込みしてください。';
+      runningList.append(empty);
+      return;
+    }
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'running-item';
+      const title = document.createElement('span');
+      title.textContent = item.title || item.name;
+      const meta = document.createElement('small');
+      meta.textContent = item.name + ' · PID ' + item.pid;
+      btn.append(title, meta);
+      btn.addEventListener('click', async () => {
+        runningPanel.hidden = true;
+        await act('select-pid', { pid: item.pid, path: item.path, title: item.title });
+      });
+      runningList.append(btn);
+    }
+  } catch {
+    runningList.textContent = '';
+    const err = document.createElement('div');
+    err.className = 'running-empty';
+    err.textContent = 'プロセス一覧を取得できませんでした。';
+    runningList.append(err);
+  }
+}
+
 async function act(route, data = {}) {
   if (pending || closed) return;
   pending = true;
   try {
-    await request(route, data);
+    const state = await request(route, data);
     if (route === 'exit') {
       closed = true;
       document.querySelector('main').replaceChildren();
@@ -108,6 +162,9 @@ async function act(route, data = {}) {
       ended.textContent = 'specfloor を終了しました。このウィンドウを閉じてください。';
       document.querySelector('main').append(ended);
       byId('exit').disabled = true;
+      window.close();
+    } else if (route === 'elevate' && !state.error) {
+      closed = true;
       window.close();
     }
   } catch {
@@ -130,7 +187,16 @@ report.addEventListener('load', () => {
   reportObserver.observe(main);
 });
 
-pick.addEventListener('click', () => act('pick'));
+pick.addEventListener('click', () => {
+  runningPanel.hidden = true;
+  act('pick');
+});
+byId('toggle-running').addEventListener('click', () => {
+  runningPanel.hidden = !runningPanel.hidden;
+  if (!runningPanel.hidden) loadProcesses();
+});
+byId('refresh-running').addEventListener('click', () => loadProcesses());
+byId('elevate').addEventListener('click', () => act('elevate'));
 byId('finish').addEventListener('click', () => act('finish'));
 byId('cancel').addEventListener('click', () => act('cancel'));
 byId('reset').addEventListener('click', () => act('reset'));
@@ -141,6 +207,10 @@ setup.addEventListener('submit', event => {
     fps: byId('fps').value,
     throttle: byId('throttle').checked
   });
+});
+byId('fps-fix').addEventListener('submit', event => {
+  event.preventDefault();
+  act('reestimate', { fps: byId('reestimate-fps').value });
 });
 
 async function poll() {

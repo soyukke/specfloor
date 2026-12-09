@@ -65,6 +65,7 @@ struct Gpu {
     vulkan: bool,
     share: f64,
     recommend: bool,
+    laptop: bool,
 }
 
 struct Cpu {
@@ -106,59 +107,92 @@ pub struct Estimate{
     pub limitations: []u8,
 }
 
-const gpu_count = 48;
-const cpu_count = 34;
+const gpu_count = 81;
+const cpu_count = 62;
 
 fn gpu_profile(index: i64) -> Gpu {
     return match index {
-        0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        1 => Gpu { name: "GeForce GTX 750 Ti", key: "gtx 750 ti", score: 18.0, memory_gib: 2.0, dx12: false, vulkan: true, share: 0.0, recommend: true },
-        2 => Gpu { name: "GeForce GTX 1050 Ti", key: "gtx 1050 ti", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 1.12, recommend: true },
-        3 => Gpu { name: "GeForce GTX 1650", key: "gtx 1650", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 2.41, recommend: true },
-        4 => Gpu { name: "GeForce GTX 1060 3 GB", key: "gtx 1060 3gb", score: 42.0, memory_gib: 3.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        5 => Gpu { name: "GeForce GTX 1060 6 GB", key: "gtx 1060 6gb", score: 47.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        6 => Gpu { name: "GeForce RTX 3050", key: "rtx 3050", score: 54.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 3.26, recommend: true },
-        7 => Gpu { name: "GeForce RTX 2060", key: "rtx 2060", score: 66.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 1.58, recommend: true },
-        8 => Gpu { name: "Radeon RX 6600", key: "rx 6600", score: 75.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.85, recommend: true },
-        9 => Gpu { name: "GeForce RTX 3060", key: "rtx 3060", score: 82.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.74, recommend: true },
-        10 => Gpu { name: "GeForce RTX 4060", key: "rtx 4060", score: 96.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.44, recommend: true },
-        11 => Gpu { name: "GeForce RTX 3070", key: "rtx 3070", score: 111.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 1.96, recommend: true },
-        12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73, recommend: true },
-        13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91, recommend: true },
-        14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84, recommend: true },
-        15 => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71, recommend: true },
-        16 => Gpu { name: "GeForce GTS 450", key: "gts 450", score: 5.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0, recommend: true },
-        17 => Gpu { name: "GeForce GTX 660", key: "gtx 660", score: 14.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0, recommend: true },
-        18 => Gpu { name: "GeForce GTX 960", key: "gtx 960", score: 24.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        19 => Gpu { name: "GeForce GTX 1050", key: "gtx 1050", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        20 => Gpu { name: "GeForce GTX 1070", key: "gtx 1070", score: 56.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        21 => Gpu { name: "GeForce GTX 1080", key: "gtx 1080", score: 66.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        22 => Gpu { name: "GeForce GTX 1080 Ti", key: "gtx 1080 ti", score: 84.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        23 => Gpu { name: "GeForce GTX 1660", key: "gtx 1660", score: 50.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        24 => Gpu { name: "GeForce GTX 1660 SUPER", key: "gtx 1660 super", score: 55.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        25 => Gpu { name: "GeForce GTX 1660 Ti", key: "gtx 1660 ti", score: 56.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        26 => Gpu { name: "GeForce RTX 2060 SUPER", key: "rtx 2060 super", score: 74.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        27 => Gpu { name: "GeForce RTX 2070", key: "rtx 2070", score: 76.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        28 => Gpu { name: "GeForce RTX 2070 SUPER", key: "rtx 2070 super", score: 84.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        29 => Gpu { name: "GeForce RTX 2080", key: "rtx 2080", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        30 => Gpu { name: "GeForce RTX 2080 Ti", key: "rtx 2080 ti", score: 112.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        31 => Gpu { name: "GeForce RTX 3060 Ti", key: "rtx 3060 ti", score: 100.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        32 => Gpu { name: "GeForce RTX 3070 Ti", key: "rtx 3070 ti", score: 118.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        33 => Gpu { name: "GeForce RTX 3080", key: "rtx 3080", score: 140.0, memory_gib: 10.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        34 => Gpu { name: "GeForce RTX 3090", key: "rtx 3090", score: 162.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        35 => Gpu { name: "GeForce RTX 4060 Ti", key: "rtx 4060 ti", score: 112.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        36 => Gpu { name: "GeForce RTX 4070", key: "rtx 4070", score: 132.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
-        37 => Gpu { name: "GeForce RTX 4070 SUPER", key: "rtx 4070 super", score: 150.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        38 => Gpu { name: "GeForce RTX 4070 Ti", key: "rtx 4070 ti", score: 160.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        39 => Gpu { name: "GeForce RTX 4080", key: "rtx 4080", score: 200.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        40 => Gpu { name: "GeForce RTX 4080 SUPER", key: "rtx 4080 super", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        41 => Gpu { name: "GeForce RTX 5060", key: "rtx 5060", score: 116.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        42 => Gpu { name: "GeForce RTX 5070 Ti", key: "rtx 5070 ti", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        43 => Gpu { name: "GeForce RTX 5090", key: "rtx 5090", score: 340.0, memory_gib: 32.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        44 => Gpu { name: "Radeon RX 580", key: "rx 580", score: 44.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        45 => Gpu { name: "Radeon RX 6700 XT", key: "rx 6700 xt", score: 104.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        46 => Gpu { name: "Radeon RX 7800 XT", key: "rx 7800 xt", score: 142.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
-        _ => Gpu { name: "Radeon RX 7900 XTX", key: "rx 7900 xtx", score: 210.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        1 => Gpu { name: "GeForce GTX 750 Ti", key: "gtx 750 ti", score: 18.0, memory_gib: 2.0, dx12: false, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        2 => Gpu { name: "GeForce GTX 1050 Ti", key: "gtx 1050 ti", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 1.12, recommend: true, laptop: false },
+        3 => Gpu { name: "GeForce GTX 1650", key: "gtx 1650", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 2.41, recommend: true, laptop: false },
+        4 => Gpu { name: "GeForce GTX 1060 3 GB", key: "gtx 1060 3gb", score: 42.0, memory_gib: 3.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        5 => Gpu { name: "GeForce GTX 1060 6 GB", key: "gtx 1060 6gb", score: 47.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        6 => Gpu { name: "GeForce RTX 3050", key: "rtx 3050", score: 54.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 3.26, recommend: true, laptop: false },
+        7 => Gpu { name: "GeForce RTX 2060", key: "rtx 2060", score: 66.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 1.58, recommend: true, laptop: false },
+        8 => Gpu { name: "Radeon RX 6600", key: "rx 6600", score: 75.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.85, recommend: true, laptop: false },
+        9 => Gpu { name: "GeForce RTX 3060", key: "rtx 3060", score: 82.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.74, recommend: true, laptop: false },
+        10 => Gpu { name: "GeForce RTX 4060", key: "rtx 4060", score: 96.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.44, recommend: true, laptop: false },
+        11 => Gpu { name: "GeForce RTX 3070", key: "rtx 3070", score: 111.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 1.96, recommend: true, laptop: false },
+        12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73, recommend: true, laptop: false },
+        13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91, recommend: true, laptop: false },
+        14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84, recommend: true, laptop: false },
+        15 => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71, recommend: true, laptop: false },
+        16 => Gpu { name: "GeForce GTS 450", key: "gts 450", score: 5.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0, recommend: true, laptop: false },
+        17 => Gpu { name: "GeForce GTX 660", key: "gtx 660", score: 14.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0, recommend: true, laptop: false },
+        18 => Gpu { name: "GeForce GTX 960", key: "gtx 960", score: 24.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        19 => Gpu { name: "GeForce GTX 1050", key: "gtx 1050", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        20 => Gpu { name: "GeForce GTX 1070", key: "gtx 1070", score: 56.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        21 => Gpu { name: "GeForce GTX 1080", key: "gtx 1080", score: 66.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        22 => Gpu { name: "GeForce GTX 1080 Ti", key: "gtx 1080 ti", score: 84.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        23 => Gpu { name: "GeForce GTX 1660", key: "gtx 1660", score: 50.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        24 => Gpu { name: "GeForce GTX 1660 SUPER", key: "gtx 1660 super", score: 55.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        25 => Gpu { name: "GeForce GTX 1660 Ti", key: "gtx 1660 ti", score: 56.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        26 => Gpu { name: "GeForce RTX 2060 SUPER", key: "rtx 2060 super", score: 74.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        27 => Gpu { name: "GeForce RTX 2070", key: "rtx 2070", score: 76.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        28 => Gpu { name: "GeForce RTX 2070 SUPER", key: "rtx 2070 super", score: 84.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        29 => Gpu { name: "GeForce RTX 2080", key: "rtx 2080", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        30 => Gpu { name: "GeForce RTX 2080 Ti", key: "rtx 2080 ti", score: 112.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        31 => Gpu { name: "GeForce RTX 3060 Ti", key: "rtx 3060 ti", score: 100.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        32 => Gpu { name: "GeForce RTX 3070 Ti", key: "rtx 3070 ti", score: 118.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        33 => Gpu { name: "GeForce RTX 3080", key: "rtx 3080", score: 140.0, memory_gib: 10.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        34 => Gpu { name: "GeForce RTX 3090", key: "rtx 3090", score: 162.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        35 => Gpu { name: "GeForce RTX 4060 Ti", key: "rtx 4060 ti", score: 112.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        36 => Gpu { name: "GeForce RTX 4070", key: "rtx 4070", score: 132.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: true, laptop: false },
+        37 => Gpu { name: "GeForce RTX 4070 SUPER", key: "rtx 4070 super", score: 150.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        38 => Gpu { name: "GeForce RTX 4070 Ti", key: "rtx 4070 ti", score: 160.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        39 => Gpu { name: "GeForce RTX 4080", key: "rtx 4080", score: 200.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        40 => Gpu { name: "GeForce RTX 4080 SUPER", key: "rtx 4080 super", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        41 => Gpu { name: "GeForce RTX 5060", key: "rtx 5060", score: 116.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        42 => Gpu { name: "GeForce RTX 5070 Ti", key: "rtx 5070 ti", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        43 => Gpu { name: "GeForce RTX 5090", key: "rtx 5090", score: 340.0, memory_gib: 32.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        44 => Gpu { name: "Radeon RX 580", key: "rx 580", score: 44.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        45 => Gpu { name: "Radeon RX 6700 XT", key: "rx 6700 xt", score: 104.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        46 => Gpu { name: "Radeon RX 7800 XT", key: "rx 7800 xt", score: 142.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        47 => Gpu { name: "Radeon RX 7900 XTX", key: "rx 7900 xtx", score: 210.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        48 => Gpu { name: "Intel UHD 770", key: "uhd graphics 770", score: 11.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        49 => Gpu { name: "Intel Iris Xe", key: "iris(r) xe graphics", score: 14.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        50 => Gpu { name: "Radeon 680M", key: "680m graphics", score: 22.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        51 => Gpu { name: "Radeon 780M", key: "780m graphics", score: 28.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        52 => Gpu { name: "Radeon 890M", key: "890m graphics", score: 34.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        53 => Gpu { name: "Intel Arc A750", key: "a750 graphics", score: 80.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        54 => Gpu { name: "Intel Arc A770", key: "a770 graphics", score: 88.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        55 => Gpu { name: "Intel Arc B580", key: "b580 graphics", score: 96.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        56 => Gpu { name: "Radeon RX 570", key: "rx 570", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        57 => Gpu { name: "Radeon RX 5700 XT", key: "rx 5700 xt", score: 84.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        58 => Gpu { name: "Radeon RX 6600 XT", key: "rx 6600 xt", score: 86.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        59 => Gpu { name: "Radeon RX 7600", key: "rx 7600", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        60 => Gpu { name: "Radeon RX 7700 XT", key: "rx 7700 xt", score: 122.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        61 => Gpu { name: "Radeon RX 9070", key: "rx 9070", score: 175.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        62 => Gpu { name: "Radeon RX 9070 XT", key: "rx 9070 xt", score: 200.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: false },
+        63 => Gpu { name: "GeForce GTX 1650 Laptop", key: "gtx 1650", score: 30.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        64 => Gpu { name: "GeForce GTX 1660 Ti Laptop", key: "gtx 1660 ti", score: 46.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        65 => Gpu { name: "GeForce RTX 2060 Laptop", key: "rtx 2060", score: 52.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        66 => Gpu { name: "GeForce RTX 3050 Laptop", key: "rtx 3050", score: 40.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        67 => Gpu { name: "GeForce RTX 3050 Ti Laptop", key: "rtx 3050 ti", score: 44.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        68 => Gpu { name: "GeForce RTX 3060 Laptop", key: "rtx 3060", score: 68.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        69 => Gpu { name: "GeForce RTX 3070 Laptop", key: "rtx 3070", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        70 => Gpu { name: "GeForce RTX 3070 Ti Laptop", key: "rtx 3070 ti", score: 94.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        71 => Gpu { name: "GeForce RTX 3080 Laptop", key: "rtx 3080", score: 102.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        72 => Gpu { name: "GeForce RTX 4050 Laptop", key: "rtx 4050", score: 64.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        73 => Gpu { name: "GeForce RTX 4060 Laptop", key: "rtx 4060", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        74 => Gpu { name: "GeForce RTX 4070 Laptop", key: "rtx 4070", score: 104.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        75 => Gpu { name: "GeForce RTX 4080 Laptop", key: "rtx 4080", score: 148.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        76 => Gpu { name: "GeForce RTX 4090 Laptop", key: "rtx 4090", score: 172.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        77 => Gpu { name: "GeForce RTX 5060 Laptop", key: "rtx 5060", score: 104.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        78 => Gpu { name: "GeForce RTX 5070 Laptop", key: "rtx 5070", score: 124.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        79 => Gpu { name: "GeForce RTX 5070 Ti Laptop", key: "rtx 5070 ti", score: 160.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
+        _ => Gpu { name: "GeForce RTX 5080 Laptop", key: "rtx 5080", score: 192.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false, laptop: true },
     };
 }
 
@@ -197,7 +231,35 @@ fn cpu_profile(index: i64) -> Cpu {
         30 => Cpu { name: "AMD Ryzen 7 5800X3D", key: "ryzen 7 5800x3d", single: 98.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
         31 => Cpu { name: "AMD Ryzen 5 7600", key: "ryzen 5 7600", single: 100.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
         32 => Cpu { name: "AMD Ryzen 7 7800X3D", key: "ryzen 7 7800x3d", single: 112.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
-        _ => Cpu { name: "AMD Ryzen 5 9600X", key: "ryzen 5 9600x", single: 112.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        33 => Cpu { name: "AMD Ryzen 5 9600X", key: "ryzen 5 9600x", single: 112.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        34 => Cpu { name: "AMD Ryzen 5 5500", key: "ryzen 5 5500", single: 78.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        35 => Cpu { name: "AMD Ryzen 5 5600G", key: "ryzen 5 5600g", single: 80.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        36 => Cpu { name: "AMD Ryzen 7 5700X3D", key: "ryzen 7 5700x3d", single: 93.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        37 => Cpu { name: "AMD Ryzen 9 5900X", key: "ryzen 9 5900x", single: 90.0, threads: 15.0, cores: 12, isa: 3, recommend: false },
+        38 => Cpu { name: "AMD Ryzen 7 7700X", key: "ryzen 7 7700x", single: 104.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        39 => Cpu { name: "AMD Ryzen 9 7950X", key: "ryzen 9 7950x", single: 108.0, threads: 20.0, cores: 16, isa: 3, recommend: false },
+        40 => Cpu { name: "AMD Ryzen 9 9900X", key: "ryzen 9 9900x", single: 118.0, threads: 15.0, cores: 12, isa: 3, recommend: false },
+        41 => Cpu { name: "Intel Core Ultra 5 245K", key: "ultra 5 245k", single: 112.0, threads: 12.0, cores: 14, isa: 3, recommend: false },
+        42 => Cpu { name: "Intel Core Ultra 7 265K", key: "ultra 7 265k", single: 118.0, threads: 16.0, cores: 20, isa: 3, recommend: false },
+        43 => Cpu { name: "Intel Core Ultra 9 285K", key: "ultra 9 285k", single: 122.0, threads: 19.0, cores: 24, isa: 3, recommend: false },
+        44 => Cpu { name: "Intel Core i5-12500H", key: "i5-12500h", single: 90.0, threads: 9.0, cores: 12, isa: 3, recommend: false },
+        45 => Cpu { name: "Intel Core i7-12700H", key: "i7-12700h", single: 94.0, threads: 10.5, cores: 14, isa: 3, recommend: false },
+        46 => Cpu { name: "Intel Core i5-13500H", key: "i5-13500h", single: 95.0, threads: 9.5, cores: 12, isa: 3, recommend: false },
+        47 => Cpu { name: "Intel Core i7-13700H", key: "i7-13700h", single: 100.0, threads: 11.0, cores: 14, isa: 3, recommend: false },
+        48 => Cpu { name: "Intel Core i7-13700HX", key: "i7-13700hx", single: 104.0, threads: 12.5, cores: 16, isa: 3, recommend: false },
+        49 => Cpu { name: "Intel Core i9-13900H", key: "i9-13900h", single: 104.0, threads: 11.5, cores: 14, isa: 3, recommend: false },
+        50 => Cpu { name: "Intel Core i9-13900HX", key: "i9-13900hx", single: 110.0, threads: 15.0, cores: 24, isa: 3, recommend: false },
+        51 => Cpu { name: "Intel Core i7-14700HX", key: "i7-14700hx", single: 108.0, threads: 13.5, cores: 20, isa: 3, recommend: false },
+        52 => Cpu { name: "Intel Core i9-14900HX", key: "i9-14900hx", single: 114.0, threads: 16.0, cores: 24, isa: 3, recommend: false },
+        53 => Cpu { name: "Intel Core Ultra 5 125H", key: "ultra 5 125h", single: 88.0, threads: 10.0, cores: 14, isa: 3, recommend: false },
+        54 => Cpu { name: "Intel Core Ultra 7 155H", key: "ultra 7 155h", single: 94.0, threads: 11.5, cores: 16, isa: 3, recommend: false },
+        55 => Cpu { name: "Intel Core Ultra 9 185H", key: "ultra 9 185h", single: 98.0, threads: 12.0, cores: 16, isa: 3, recommend: false },
+        56 => Cpu { name: "AMD Ryzen 5 5600H", key: "ryzen 5 5600h", single: 76.0, threads: 7.0, cores: 6, isa: 3, recommend: false },
+        57 => Cpu { name: "AMD Ryzen 7 5800H", key: "ryzen 7 5800h", single: 80.0, threads: 9.0, cores: 8, isa: 3, recommend: false },
+        58 => Cpu { name: "AMD Ryzen 7 6800H", key: "ryzen 7 6800h", single: 84.0, threads: 9.5, cores: 8, isa: 3, recommend: false },
+        59 => Cpu { name: "AMD Ryzen 7 7840HS", key: "ryzen 7 7840hs", single: 96.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        60 => Cpu { name: "AMD Ryzen 7 8845HS", key: "ryzen 7 8845hs", single: 98.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        _ => Cpu { name: "AMD Ryzen AI 9 HX 370", key: "ai 9 hx 370", single: 106.0, threads: 13.0, cores: 12, isa: 3, recommend: false },
     };
 }
 
@@ -430,20 +492,22 @@ fn cpu_index(cpu_name: []u8) -> i64 {
 }
 
 fn gpu_index_with_vram(adapter: []u8, vram_bytes: ?i64) -> i64 {
-    if contains(adapter, "laptop") or contains(adapter, "mobile") {
-        return -1;
-    }
+    let is_laptop = contains(adapter, "laptop") or contains(adapter, "mobile");
     var best = -1;
     var best_len = 0;
     for 0..gpu_count |i| {
         let card = gpu_profile(i);
+        if card.laptop != is_laptop {
+            continue;
+        }
         let key_len = mem::len(card.key);
-        if key_len > best_len and ends(adapter, card.key) {
+        let hit = if is_laptop { contains(adapter, card.key) } else { ends(adapter, card.key) };
+        if key_len > best_len and hit {
             best = i;
             best_len = key_len;
         }
     }
-    if best < 0 and ends(adapter, "gtx 1060") {
+    if best < 0 and !is_laptop and ends(adapter, "gtx 1060") {
         if vram_bytes |bytes| {
             if gib(bytes) < 4.5 {
                 return 4;

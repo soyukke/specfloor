@@ -9,12 +9,12 @@ Measure a Windows game and draft its Minimum and Recommended Steam store require
 > 環境やゲームの作りによっては正しく動かない・推定が大きくブレる場合があります。動かなかったゲームやエラーは [Issues](https://github.com/soyukke/specfloor/issues) で報告いただけると順次修正します。<br>
 > This tool is still early and has known gaps. Some games or setups may fail to capture or produce inaccurate drafts. Please report failures in [Issues](https://github.com/soyukke/specfloor/issues).
 >
-> - **管理者として起動してください（または手動 FPS を入力）**: **Specfloor UI.exe** を右クリック →「管理者として実行」すると ETW（PresentMon）で表示 FPS を自動計測します。非管理者のまま測る場合は「詳細設定」の **手動 FPS** を入力してください（未入力だと CPU / GPU 欄が `[検証した機種]` になります）。<br>
->   **Run as Administrator (or enter Manual FPS)**: Running as administrator enables ETW (PresentMon) FPS capture. Without admin rights, enter your observed FPS in Advanced Settings, or CPU/GPU will stay `[Tested model]`.
-> - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは GUI では失敗することがあります。起動後に CLI の `specfloor.exe run <Game.exe> --until-exit --pid <PID>` を使ってください。<br>
->   **Steam-restarting / launcher games**: Games that relaunch through Steam cannot be tracked by direct GUI launch; attach with `specfloor.exe run <Game.exe> --until-exit --pid <PID>`.
-> - **未対応ハードウェアあり**: 現在はデスクトップ CPU 34 機種・GPU 48 機種のみ対応しています。**ノート PC 用 GPU（Laptop / Mobile）** や未登録の CPU/GPU では `[検証した機種]` になります（順次拡大中）。<br>
->   **Partial hardware coverage**: Currently recognizes 34 desktop CPUs and 48 desktop GPUs. **Laptop/mobile GPUs** and unlisted hardware fall back to `[Tested model]`.
+> - **管理者として起動してください（または計測後に体感 FPS を入力）**: **Specfloor UI.exe** を管理者として起動すると ETW（PresentMon）で表示 FPS を自動計測します。非管理者の場合は GUI の「管理者として再起動」を押すか、計測後の結果画面で **体感 FPS** を入力して再プレイなしで再計算できます。<br>
+>   **Run as Administrator (or enter FPS after capture)**: Running as administrator enables ETW (PresentMon) FPS capture. Without admin rights, click "Restart as Administrator" in the GUI or enter your observed FPS on the results screen to re-estimate without replaying.
+> - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは、先にゲームを起動してから GUI の **「起動中のゲームから選ぶ」**（または CLI の `--pid <PID>`）でアタッチ計測してください。<br>
+>   **Steam-restarting / launcher games**: For games that relaunch through Steam, launch the game first and pick it from **"Attach to running game"** in the GUI (or pass `--pid <PID>` in the CLI).
+> - **未対応ハードウェアあり**: 現在は CPU 62 機種・GPU 81 機種（主要デスクトップ＋主要ノート PC GPU / iGPU）に対応しています。未登録の機種では `[検証した機種]` になります（順次拡大中）。<br>
+>   **Partial hardware coverage**: Currently recognizes 62 CPUs and 81 GPUs (major desktop + laptop GPUs and iGPUs). Unlisted hardware falls back to `[Tested model]`.
 > - **スクリーニング用の下書きです**: アンチチート・管理者要求ゲーム・一部フレーム上限／スピンウェイト実装では計測できないか過大・過小になる場合があります。公開前に必ず実機と Steam Deck で検証してください。<br>
 >   **Screening draft only**: Anti-cheat, elevated games, or spin-wait frame caps may fail or skew results. Always verify on candidate hardware and Steam Deck before publishing.
 
