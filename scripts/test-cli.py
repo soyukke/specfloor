@@ -184,6 +184,32 @@ with tempfile.TemporaryDirectory() as temp:
     uneven = estimate_case(committed, "--frame-times", frames_file)
     assert uneven["recommended"]["cpu"] == "Needs validation" and uneven["bottleneck"] == saturation, uneven
 
+    quantized = estimate_case(dict(fps=53.3, frame_time_ms=18.75, frame_mean_ms=16.6667, sampling_start_seconds=8.0))
+    assert abs(quantized["baseline_fps"] - 60.0) < 0.1, quantized
+
+    res_out = root / "uhd-report"
+    uhd = estimate_case(dict(fps=60.0, frame_mean_ms=16.67, gpu_busy_p90_ms=9.0,
+                             peak_dedicated_vram_bytes=2 * gib, capture_width=3840, capture_height=2160),
+                        "--report-dir", res_out)
+    fhd = estimate_case(dict(fps=60.0, frame_mean_ms=16.67, gpu_busy_p90_ms=9.0,
+                             peak_dedicated_vram_bytes=2 * gib, capture_width=1920, capture_height=1080))
+    assert uhd["recommended"]["gpu"] != fhd["recommended"]["gpu"], (uhd, fhd)
+    assert "3840×2160（1080p 換算）" in (res_out / "specfloor-report.html").read_text(encoding="utf-8")
+
+    spin_busy = estimate_case(committed, cpu_busy_p90_ms=3.2, thread_p90_pct=96.0, effective_threads_p90=1.2)
+    assert spin_busy["recommended"]["cpu"] != host and spin_busy["recommended"]["cpu"] != "Needs validation", spin_busy
+
+    sustained_cpu = estimate_case(dict(fps=60.0, peak_thread_pct=99.0, thread_p90_pct=42.0,
+                                       peak_effective_threads=6.0, effective_threads_p90=2.2))
+    assert sustained_cpu["recommended"]["cpu"] != "Needs validation", sustained_cpu
+
+    expanded_host = estimate_case(dict(cpu="13th Gen Intel(R) Core(TM) i5-13600K",
+                                       gpus=["NVIDIA GeForce RTX 4070 SUPER"],
+                                       active_gpu="NVIDIA GeForce RTX 4070 SUPER",
+                                       fps=90.0, gpu_busy_p90_ms=6.0))
+    assert expanded_host["recommended"]["cpu"] != "Needs validation", expanded_host
+    assert expanded_host["recommended"]["gpu"] != "Needs validation", expanded_host
+
     if sys.platform == "win32":
         fixture = root / "visible-cpu-only.exe"
         compiler = root / "fixture.ps1"

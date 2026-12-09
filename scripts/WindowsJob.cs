@@ -12,10 +12,25 @@ public sealed class SpecfloorHandle : SafeHandleZeroOrMinusOneIsInvalid {
 }
 
 public static class SpecfloorJob {
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect {
+        public int Left, Top, Right, Bottom;
+    }
+
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out ClientRect rect);
 
     public static bool Visible(IntPtr window) {
         return window != IntPtr.Zero && !IsIconic(window);
+    }
+
+    public static int[] ClientSize(IntPtr window) {
+        if (!Visible(window)) return null;
+        ClientRect rect;
+        if (!GetClientRect(window, out rect)) return null;
+        int width = rect.Right - rect.Left;
+        int height = rect.Bottom - rect.Top;
+        if (width <= 0 || height <= 0) return null;
+        return new int[] { width, height };
     }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct AdapterDescription {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Name;
@@ -37,10 +52,11 @@ public static class SpecfloorJob {
         return Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), index * IntPtr.Size);
     }
 
-    public static string AdapterName(uint high, uint low) {
+    static bool DescribeAdapter(uint high, uint low, out AdapterDescription found) {
+        found = new AdapterDescription();
         var id = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
         IntPtr factory;
-        if (CreateDXGIFactory1(ref id, out factory) < 0) return null;
+        if (CreateDXGIFactory1(ref id, out factory) < 0) return false;
         try {
             var enumerate = (EnumAdapters)Marshal.GetDelegateForFunctionPointer(Method(factory, 12), typeof(EnumAdapters));
             for (uint i = 0; ; i++) {
@@ -50,12 +66,24 @@ public static class SpecfloorJob {
                     var describe = (GetAdapterDescription)Marshal.GetDelegateForFunctionPointer(
                         Method(adapter, 10), typeof(GetAdapterDescription));
                     AdapterDescription data;
-                    if (describe(adapter, out data) >= 0 && data.LuidLow == low && data.LuidHigh == high)
-                        return data.Name.Trim();
+                    if (describe(adapter, out data) >= 0 && data.LuidLow == low && data.LuidHigh == high) {
+                        found = data;
+                        return true;
+                    }
                 } finally { Marshal.Release(adapter); }
             }
         } finally { Marshal.Release(factory); }
-        return null;
+        return false;
+    }
+
+    public static string AdapterName(uint high, uint low) {
+        AdapterDescription data;
+        return DescribeAdapter(high, low, out data) ? data.Name.Trim() : null;
+    }
+
+    public static ulong AdapterVram(uint high, uint low) {
+        AdapterDescription data;
+        return DescribeAdapter(high, low, out data) ? data.DedicatedVideo.ToUInt64() : 0UL;
     }
 
     [StructLayout(LayoutKind.Sequential)] struct Basic {

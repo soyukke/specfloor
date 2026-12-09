@@ -18,10 +18,17 @@ pub struct Measurement{
     pub gpu_engine_p75_pct: ?f64,
     pub gpu_busy_p75_ms: ?f64,
     pub gpu_busy_p90_ms: ?f64,
+    pub cpu_busy_p75_ms: ?f64,
+    pub cpu_busy_p90_ms: ?f64,
     pub active_gpu: ?string::String,
+    pub active_gpu_vram_bytes: ?i64,
+    pub capture_width: ?i64,
+    pub capture_height: ?i64,
     pub gpu_samples: i64,
     pub peak_effective_threads: f64,
+    pub effective_threads_p90: ?f64,
     pub peak_thread_pct: ?f64,
+    pub thread_p90_pct: ?f64,
     pub peak_second_thread_pct: ?f64,
     pub fps: ?f64,
     pub frame_time_ms: ?f64,
@@ -57,6 +64,7 @@ struct Gpu {
     dx12: bool,
     vulkan: bool,
     share: f64,
+    recommend: bool,
 }
 
 struct Cpu {
@@ -66,6 +74,7 @@ struct Cpu {
     threads: f64,
     cores: i64,
     isa: i64,
+    recommend: bool,
 }
 
 pub struct Tier{
@@ -97,47 +106,98 @@ pub struct Estimate{
     pub limitations: []u8,
 }
 
-const gpu_count = 20;
+const gpu_count = 48;
+const cpu_count = 34;
 
 fn gpu_profile(index: i64) -> Gpu {
     return match index {
-        0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0 },
-        1 => Gpu { name: "GeForce GTX 750 Ti", key: "gtx 750 ti", score: 18.0, memory_gib: 2.0, dx12: false, vulkan: true, share: 0.0 },
-        2 => Gpu { name: "GeForce GTX 1050 Ti", key: "gtx 1050 ti", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 1.12 },
-        3 => Gpu { name: "GeForce GTX 1650", key: "gtx 1650", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 2.41 },
-        4 => Gpu { name: "GeForce GTX 1060 3 GB", key: "gtx 1060 3gb", score: 42.0, memory_gib: 3.0, dx12: true, vulkan: true, share: 0.0 },
-        5 => Gpu { name: "GeForce GTX 1060 6 GB", key: "gtx 1060 6gb", score: 47.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0 },
-        6 => Gpu { name: "GeForce RTX 3050", key: "rtx 3050", score: 54.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 3.26 },
-        7 => Gpu { name: "GeForce RTX 2060", key: "rtx 2060", score: 66.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 1.58 },
-        8 => Gpu { name: "Radeon RX 6600", key: "rx 6600", score: 75.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.85 },
-        9 => Gpu { name: "GeForce RTX 3060", key: "rtx 3060", score: 82.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.74 },
-        10 => Gpu { name: "GeForce RTX 4060", key: "rtx 4060", score: 96.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.44 },
-        11 => Gpu { name: "GeForce RTX 3070", key: "rtx 3070", score: 111.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 1.96 },
-        12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73 },
-        13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91 },
-        14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84 },
-        15 => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71 },
-        16 => Gpu { name: "GeForce GTS 450", key: "gts 450", score: 5.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0 },
-        17 => Gpu { name: "GeForce GTX 660", key: "gtx 660", score: 14.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0 },
-        18 => Gpu { name: "GeForce GTX 960", key: "gtx 960", score: 24.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0 },
-        _ => Gpu { name: "GeForce GTX 1050", key: "gtx 1050", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0 },
+        0 => Gpu { name: "Intel UHD 620", key: "uhd graphics 620", score: 7.0, memory_gib: 0.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        1 => Gpu { name: "GeForce GTX 750 Ti", key: "gtx 750 ti", score: 18.0, memory_gib: 2.0, dx12: false, vulkan: true, share: 0.0, recommend: true },
+        2 => Gpu { name: "GeForce GTX 1050 Ti", key: "gtx 1050 ti", score: 27.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 1.12, recommend: true },
+        3 => Gpu { name: "GeForce GTX 1650", key: "gtx 1650", score: 38.0, memory_gib: 4.0, dx12: true, vulkan: true, share: 2.41, recommend: true },
+        4 => Gpu { name: "GeForce GTX 1060 3 GB", key: "gtx 1060 3gb", score: 42.0, memory_gib: 3.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        5 => Gpu { name: "GeForce GTX 1060 6 GB", key: "gtx 1060 6gb", score: 47.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        6 => Gpu { name: "GeForce RTX 3050", key: "rtx 3050", score: 54.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 3.26, recommend: true },
+        7 => Gpu { name: "GeForce RTX 2060", key: "rtx 2060", score: 66.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 1.58, recommend: true },
+        8 => Gpu { name: "Radeon RX 6600", key: "rx 6600", score: 75.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.85, recommend: true },
+        9 => Gpu { name: "GeForce RTX 3060", key: "rtx 3060", score: 82.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.74, recommend: true },
+        10 => Gpu { name: "GeForce RTX 4060", key: "rtx 4060", score: 96.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 3.44, recommend: true },
+        11 => Gpu { name: "GeForce RTX 3070", key: "rtx 3070", score: 111.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 1.96, recommend: true },
+        12 => Gpu { name: "GeForce RTX 4070 Ti SUPER", key: "rtx 4070 ti super", score: 173.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.73, recommend: true },
+        13 => Gpu { name: "GeForce RTX 5070", key: "rtx 5070", score: 180.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 3.91, recommend: true },
+        14 => Gpu { name: "GeForce RTX 5080", key: "rtx 5080", score: 234.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 1.84, recommend: true },
+        15 => Gpu { name: "GeForce RTX 4090", key: "rtx 4090", score: 270.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.71, recommend: true },
+        16 => Gpu { name: "GeForce GTS 450", key: "gts 450", score: 5.0, memory_gib: 1.0, dx12: false, vulkan: false, share: 0.0, recommend: true },
+        17 => Gpu { name: "GeForce GTX 660", key: "gtx 660", score: 14.0, memory_gib: 2.0, dx12: false, vulkan: false, share: 0.0, recommend: true },
+        18 => Gpu { name: "GeForce GTX 960", key: "gtx 960", score: 24.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        19 => Gpu { name: "GeForce GTX 1050", key: "gtx 1050", score: 22.0, memory_gib: 2.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        20 => Gpu { name: "GeForce GTX 1070", key: "gtx 1070", score: 56.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        21 => Gpu { name: "GeForce GTX 1080", key: "gtx 1080", score: 66.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        22 => Gpu { name: "GeForce GTX 1080 Ti", key: "gtx 1080 ti", score: 84.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        23 => Gpu { name: "GeForce GTX 1660", key: "gtx 1660", score: 50.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        24 => Gpu { name: "GeForce GTX 1660 SUPER", key: "gtx 1660 super", score: 55.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        25 => Gpu { name: "GeForce GTX 1660 Ti", key: "gtx 1660 ti", score: 56.0, memory_gib: 6.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        26 => Gpu { name: "GeForce RTX 2060 SUPER", key: "rtx 2060 super", score: 74.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        27 => Gpu { name: "GeForce RTX 2070", key: "rtx 2070", score: 76.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        28 => Gpu { name: "GeForce RTX 2070 SUPER", key: "rtx 2070 super", score: 84.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        29 => Gpu { name: "GeForce RTX 2080", key: "rtx 2080", score: 88.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        30 => Gpu { name: "GeForce RTX 2080 Ti", key: "rtx 2080 ti", score: 112.0, memory_gib: 11.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        31 => Gpu { name: "GeForce RTX 3060 Ti", key: "rtx 3060 ti", score: 100.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        32 => Gpu { name: "GeForce RTX 3070 Ti", key: "rtx 3070 ti", score: 118.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        33 => Gpu { name: "GeForce RTX 3080", key: "rtx 3080", score: 140.0, memory_gib: 10.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        34 => Gpu { name: "GeForce RTX 3090", key: "rtx 3090", score: 162.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        35 => Gpu { name: "GeForce RTX 4060 Ti", key: "rtx 4060 ti", score: 112.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        36 => Gpu { name: "GeForce RTX 4070", key: "rtx 4070", score: 132.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: true },
+        37 => Gpu { name: "GeForce RTX 4070 SUPER", key: "rtx 4070 super", score: 150.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        38 => Gpu { name: "GeForce RTX 4070 Ti", key: "rtx 4070 ti", score: 160.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        39 => Gpu { name: "GeForce RTX 4080", key: "rtx 4080", score: 200.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        40 => Gpu { name: "GeForce RTX 4080 SUPER", key: "rtx 4080 super", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        41 => Gpu { name: "GeForce RTX 5060", key: "rtx 5060", score: 116.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        42 => Gpu { name: "GeForce RTX 5070 Ti", key: "rtx 5070 ti", score: 205.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        43 => Gpu { name: "GeForce RTX 5090", key: "rtx 5090", score: 340.0, memory_gib: 32.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        44 => Gpu { name: "Radeon RX 580", key: "rx 580", score: 44.0, memory_gib: 8.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        45 => Gpu { name: "Radeon RX 6700 XT", key: "rx 6700 xt", score: 104.0, memory_gib: 12.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        46 => Gpu { name: "Radeon RX 7800 XT", key: "rx 7800 xt", score: 142.0, memory_gib: 16.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
+        _ => Gpu { name: "Radeon RX 7900 XTX", key: "rx 7900 xtx", score: 210.0, memory_gib: 24.0, dx12: true, vulkan: true, share: 0.0, recommend: false },
     };
 }
 
 fn cpu_profile(index: i64) -> Cpu {
     return match index {
-        0 => Cpu { name: "Intel Core i3-2100", key: "i3-2100", single: 35.0, threads: 2.3, cores: 2, isa: 2 },
-        1 => Cpu { name: "Intel Core i5-2400", key: "i5-2400", single: 40.0, threads: 4.0, cores: 4, isa: 2 },
-        2 => Cpu { name: "Intel Core i5-3470", key: "i5-3470", single: 45.0, threads: 4.0, cores: 4, isa: 2 },
-        3 => Cpu { name: "Intel Core i5-4690K", key: "i5-4690k", single: 52.0, threads: 4.0, cores: 4, isa: 3 },
-        4 => Cpu { name: "Intel Core i5-6500", key: "i5-6500", single: 57.0, threads: 4.0, cores: 4, isa: 3 },
-        5 => Cpu { name: "AMD Ryzen 5 1600", key: "ryzen 5 1600", single: 56.0, threads: 7.5, cores: 6, isa: 3 },
-        6 => Cpu { name: "Intel Core i5-8400", key: "i5-8400", single: 64.0, threads: 6.0, cores: 6, isa: 3 },
-        7 => Cpu { name: "AMD Ryzen 5 3600", key: "ryzen 5 3600", single: 72.0, threads: 7.5, cores: 6, isa: 3 },
-        8 => Cpu { name: "AMD Ryzen 5 5600", key: "ryzen 5 5600", single: 85.0, threads: 7.5, cores: 6, isa: 3 },
-        9 => Cpu { name: "AMD Ryzen 7 9700X", key: "ryzen 7 9700x", single: 115.0, threads: 10.0, cores: 8, isa: 3 },
-        10 => Cpu { name: "AMD Ryzen 7 9800X3D", key: "ryzen 7 9800x3d", single: 126.0, threads: 10.0, cores: 8, isa: 3 },
-        _ => Cpu { name: "AMD Ryzen 9 9950X", key: "ryzen 9 9950x", single: 120.0, threads: 20.0, cores: 16, isa: 3 },
+        0 => Cpu { name: "Intel Core i3-2100", key: "i3-2100", single: 35.0, threads: 2.3, cores: 2, isa: 2, recommend: true },
+        1 => Cpu { name: "Intel Core i5-2400", key: "i5-2400", single: 40.0, threads: 4.0, cores: 4, isa: 2, recommend: true },
+        2 => Cpu { name: "Intel Core i5-3470", key: "i5-3470", single: 45.0, threads: 4.0, cores: 4, isa: 2, recommend: true },
+        3 => Cpu { name: "Intel Core i5-4690K", key: "i5-4690k", single: 52.0, threads: 4.0, cores: 4, isa: 3, recommend: true },
+        4 => Cpu { name: "Intel Core i5-6500", key: "i5-6500", single: 57.0, threads: 4.0, cores: 4, isa: 3, recommend: true },
+        5 => Cpu { name: "AMD Ryzen 5 1600", key: "ryzen 5 1600", single: 56.0, threads: 7.5, cores: 6, isa: 3, recommend: true },
+        6 => Cpu { name: "Intel Core i5-8400", key: "i5-8400", single: 64.0, threads: 6.0, cores: 6, isa: 3, recommend: true },
+        7 => Cpu { name: "AMD Ryzen 5 3600", key: "ryzen 5 3600", single: 72.0, threads: 7.5, cores: 6, isa: 3, recommend: true },
+        8 => Cpu { name: "AMD Ryzen 5 5600", key: "ryzen 5 5600", single: 85.0, threads: 7.5, cores: 6, isa: 3, recommend: true },
+        9 => Cpu { name: "Intel Core i5-12400", key: "i5-12400", single: 94.0, threads: 7.5, cores: 6, isa: 3, recommend: true },
+        10 => Cpu { name: "AMD Ryzen 7 9700X", key: "ryzen 7 9700x", single: 115.0, threads: 10.0, cores: 8, isa: 3, recommend: true },
+        11 => Cpu { name: "AMD Ryzen 7 9800X3D", key: "ryzen 7 9800x3d", single: 126.0, threads: 10.0, cores: 8, isa: 3, recommend: true },
+        12 => Cpu { name: "AMD Ryzen 9 9950X", key: "ryzen 9 9950x", single: 120.0, threads: 20.0, cores: 16, isa: 3, recommend: true },
+        13 => Cpu { name: "Intel Core i5-9400", key: "i5-9400", single: 67.0, threads: 6.0, cores: 6, isa: 3, recommend: false },
+        14 => Cpu { name: "Intel Core i7-9700K", key: "i7-9700k", single: 75.0, threads: 8.0, cores: 8, isa: 3, recommend: false },
+        15 => Cpu { name: "Intel Core i5-10400", key: "i5-10400", single: 72.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        16 => Cpu { name: "Intel Core i7-10700K", key: "i7-10700k", single: 80.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        17 => Cpu { name: "Intel Core i5-11400", key: "i5-11400", single: 82.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        18 => Cpu { name: "Intel Core i5-12600K", key: "i5-12600k", single: 102.0, threads: 9.5, cores: 10, isa: 3, recommend: false },
+        19 => Cpu { name: "Intel Core i7-12700K", key: "i7-12700k", single: 106.0, threads: 11.0, cores: 12, isa: 3, recommend: false },
+        20 => Cpu { name: "Intel Core i5-13400", key: "i5-13400", single: 98.0, threads: 9.0, cores: 10, isa: 3, recommend: false },
+        21 => Cpu { name: "Intel Core i5-13600K", key: "i5-13600k", single: 110.0, threads: 12.0, cores: 14, isa: 3, recommend: false },
+        22 => Cpu { name: "Intel Core i7-13700K", key: "i7-13700k", single: 116.0, threads: 14.0, cores: 16, isa: 3, recommend: false },
+        23 => Cpu { name: "Intel Core i5-14600K", key: "i5-14600k", single: 112.0, threads: 12.0, cores: 14, isa: 3, recommend: false },
+        24 => Cpu { name: "Intel Core i7-14700K", key: "i7-14700k", single: 120.0, threads: 15.0, cores: 20, isa: 3, recommend: false },
+        25 => Cpu { name: "Intel Core i9-14900K", key: "i9-14900k", single: 124.0, threads: 18.0, cores: 24, isa: 3, recommend: false },
+        26 => Cpu { name: "AMD Ryzen 5 2600", key: "ryzen 5 2600", single: 60.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        27 => Cpu { name: "AMD Ryzen 7 3700X", key: "ryzen 7 3700x", single: 74.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        28 => Cpu { name: "AMD Ryzen 5 5600X", key: "ryzen 5 5600x", single: 88.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        29 => Cpu { name: "AMD Ryzen 7 5700X", key: "ryzen 7 5700x", single: 88.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        30 => Cpu { name: "AMD Ryzen 7 5800X3D", key: "ryzen 7 5800x3d", single: 98.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        31 => Cpu { name: "AMD Ryzen 5 7600", key: "ryzen 5 7600", single: 100.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
+        32 => Cpu { name: "AMD Ryzen 7 7800X3D", key: "ryzen 7 7800x3d", single: 112.0, threads: 10.0, cores: 8, isa: 3, recommend: false },
+        _ => Cpu { name: "AMD Ryzen 5 9600X", key: "ryzen 5 9600x", single: 112.0, threads: 7.5, cores: 6, isa: 3, recommend: false },
     };
 }
 
@@ -146,6 +206,40 @@ fn maximum(a: f64, b: f64) -> f64 {
         return a;
     }
     return b;
+}
+
+fn minimum(a: f64, b: f64) -> f64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn sqrt_f64(value: f64) -> f64 {
+    if value <= 0.0 {
+        return 0.0;
+    }
+    var guess = if value >= 1.0 { value * 0.5 } else { 1.0 };
+    for 0..16 |_| {
+        guess = 0.5 * (guess + value / guess);
+    }
+    return guess;
+}
+
+fn resolution_gpu_divisor(sample: Measurement) -> f64 {
+    if sample.capture_width |w| {
+        if sample.capture_height |h| {
+            if w >= 320 and h >= 240 {
+                let ratio = cast<f64>(w) * cast<f64>(h) / 2073600.0;
+                if ratio < 0.92 or ratio > 1.08 {
+                    let clamped = maximum(0.25, minimum(8.0, ratio));
+                    let root = sqrt_f64(clamped);
+                    return root * sqrt_f64(root);
+                }
+            }
+        }
+    }
+    return 1.0;
 }
 
 fn or_zero(value: ?f64) -> f64 {
@@ -223,18 +317,20 @@ fn gpu_score_need(sample: Measurement, ratio: f64, fps: i64, host: f64, fallback
     if fps < 60 and or_zero(sample.gpu_busy_p75_ms) > 0.0 {
         busy = or_zero(sample.gpu_busy_p75_ms);
     }
+    let res_divisor = resolution_gpu_divisor(sample);
     if busy <= 0.0 {
-        return host * ratio * fallback_margin * sustained / 100.0;
+        return host * ratio * fallback_margin * sustained / 100.0 / res_divisor;
     }
     let frame_margin = if fps >= 60 { 1.2 } else { 1.1 };
     let frame_need = host * busy * cast<f64>(fps) * frame_margin / 1000.0;
-    if sustained_known and sustained <= 25.0 and peak > 0.0 and peak <= 50.0 {
-        let occupancy_bound = host * ratio * frame_margin * peak / 100.0;
+    if sustained_known and sustained <= 35.0 and peak > 0.0 and peak <= 55.0 {
+        let dvfs = maximum(0.35, minimum(1.0, sustained / 40.0));
+        let occupancy_bound = host * ratio * frame_margin * sustained * dvfs / 100.0;
         if occupancy_bound < frame_need {
-            return occupancy_bound;
+            return occupancy_bound / res_divisor;
         }
     }
-    return frame_need;
+    return frame_need / res_divisor;
 }
 
 const ram_commit_gap = "Peak Private Commit substantially exceeds peak Working Set. Both tiers budget for commit backing; the resident headroom multiplier applies only to Working Set.";
@@ -292,6 +388,72 @@ fn gpu_headroom(busy: f64, utilization: f64, interval: f64) -> bool {
     return utilization > 0.0 and utilization <= 80.0;
 }
 
+fn is_alnum(byte: u8) -> bool {
+    let lower = ascii_lower(byte);
+    return (lower >= 48 and lower <= 57) or (lower >= 97 and lower <= 122);
+}
+
+fn cpu_key_matches(name: []u8, key: []u8) -> bool {
+    let n = mem::len(name);
+    let k = mem::len(key);
+    if n < k or k == 0 {
+        return false;
+    }
+    for 0..(n - k + 1) |i| {
+        if matches(name, i, key) {
+            let left_ok = i == 0 or !is_alnum(name[i - 1]);
+            let after = i + k;
+            var right_ok = after == n or !is_alnum(name[after]);
+            if !right_ok and ascii_lower(name[after]) == 102 {
+                right_ok = after + 1 == n or !is_alnum(name[after + 1]);
+            }
+            if left_ok and right_ok {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn cpu_index(cpu_name: []u8) -> i64 {
+    var best = -1;
+    var best_len = 0;
+    for 0..cpu_count |i| {
+        let candidate = cpu_profile(i);
+        let key_len = mem::len(candidate.key);
+        if key_len > best_len and cpu_key_matches(cpu_name, candidate.key) {
+            best = i;
+            best_len = key_len;
+        }
+    }
+    return best;
+}
+
+fn gpu_index_with_vram(adapter: []u8, vram_bytes: ?i64) -> i64 {
+    if contains(adapter, "laptop") or contains(adapter, "mobile") {
+        return -1;
+    }
+    var best = -1;
+    var best_len = 0;
+    for 0..gpu_count |i| {
+        let card = gpu_profile(i);
+        let key_len = mem::len(card.key);
+        if key_len > best_len and ends(adapter, card.key) {
+            best = i;
+            best_len = key_len;
+        }
+    }
+    if best < 0 and ends(adapter, "gtx 1060") {
+        if vram_bytes |bytes| {
+            if gib(bytes) < 4.5 {
+                return 4;
+            }
+        }
+        return 5;
+    }
+    return best;
+}
+
 fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: Cpu,
     host_gpu: f64, isa: i64, margin: f64, cpu_known: bool, gpu_known: bool, pacing_fps: f64) -> Tier {
     let ram_needed = maximum(gib(sample.peak_working_set_bytes) * margin, gib(sample.peak_private_bytes)) + 2.0;
@@ -301,8 +463,31 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
         video_need = gib(measured) * margin;
         video = cast<i64>(video_need + 0.999999);
     }
-    var single_need = host_cpu.single * ratio * margin * or_zero(sample.peak_thread_pct) / 100.0;
-    var total_need = host_cpu.single * ratio * margin * sample.peak_effective_threads;
+    var thread_load = or_zero(sample.peak_thread_pct);
+    if sample.thread_p90_pct |sustained_thread| {
+        if sustained_thread > 0.0 {
+            thread_load = sustained_thread;
+        }
+    }
+    var eff_threads = sample.peak_effective_threads;
+    if sample.effective_threads_p90 |sustained_eff| {
+        if sustained_eff > 0.0 {
+            eff_threads = sustained_eff;
+        }
+    }
+    var single_need = host_cpu.single * ratio * margin * thread_load / 100.0;
+    var total_need = host_cpu.single * ratio * margin * eff_threads;
+    var cpu_busy = or_zero(sample.cpu_busy_p90_ms);
+    if fps < 60 and or_zero(sample.cpu_busy_p75_ms) > 0.0 {
+        cpu_busy = or_zero(sample.cpu_busy_p75_ms);
+    }
+    if cpu_busy > 0.0 {
+        let cpu_frame_margin = if fps >= 60 { 1.25 } else { 1.15 };
+        let busy_single = host_cpu.single * cpu_busy * cast<f64>(fps) * cpu_frame_margin / 1000.0;
+        if busy_single < single_need {
+            single_need = busy_single;
+        }
+    }
     if pacing_fps >= cast<f64>(fps) * pacing_tolerance {
         if single_need > host_cpu.single {
             single_need = host_cpu.single;
@@ -315,12 +500,18 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
     var cpu: []u8 = "Needs validation";
     var cores = 0;
     if cpu_known {
-        for 0..12 |i| {
+        var lowest_single = 1000000.0;
+        var lowest_total = 1000000.0;
+        for 0..cpu_count |i| {
             let candidate = cpu_profile(i);
-            if candidate.isa >= isa and candidate.single >= single_need and candidate.single * candidate.threads >= total_need {
-                cpu = candidate.name;
-                cores = candidate.cores;
-                break;
+            let cap = candidate.single * candidate.threads;
+            if candidate.recommend and candidate.isa >= isa and candidate.single >= single_need and cap >= total_need {
+                if candidate.single < lowest_single or (candidate.single == lowest_single and cap < lowest_total) {
+                    cpu = candidate.name;
+                    cores = candidate.cores;
+                    lowest_single = candidate.single;
+                    lowest_total = cap;
+                }
             }
         }
     }
@@ -333,7 +524,7 @@ fn tier(info: Inspection, sample: Measurement, ratio: f64, fps: i64, host_cpu: C
         for 0..gpu_count |i| {
             let card = gpu_profile(i);
             if gpu_fits(card, gpu_need, video_need, info) {
-                if card.score < lowest {
+                if card.recommend and card.score < lowest {
                     gpu = card.name;
                     lowest = card.score;
                 }
@@ -373,20 +564,6 @@ fn has_vram(value: ?i64) -> bool {
     return false;
 }
 
-fn gpu_index(adapter: []u8) -> i64 {
-    if contains(adapter, "laptop") or contains(adapter, "mobile") {
-        return -1;
-    }
-    var index = -1;
-    for 0..gpu_count |i| {
-        let card = gpu_profile(i);
-        if ends(adapter, card.key) {
-            index = i;
-        }
-    }
-    return index;
-}
-
 fn estimate(info: Inspection, sample: Measurement, assume_fps: f64, gpu_hint: []u8, isa: i64) -> Estimate {
     return estimate_with_basis(info, sample, assume_fps, gpu_hint, isa, FpsSource::CaptureRecord);
 }
@@ -403,37 +580,44 @@ fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, g
     let cpu_name = sample.cpu.as_bytes();
     var host_cpu = cpu_profile(0);
     var host_cpu_known = false;
-    for 0..12 |i| {
-        let candidate = cpu_profile(i);
-        if contains(cpu_name, candidate.key) {
-            host_cpu = move candidate;
-            host_cpu_known = true;
-        }
+    let found_cpu = cpu_index(cpu_name);
+    if found_cpu >= 0 {
+        host_cpu = cpu_profile(found_cpu);
+        host_cpu_known = true;
     }
-    var adapter_index = gpu_index(gpu_hint);
+    var adapter_index = gpu_index_with_vram(gpu_hint, sample.active_gpu_vram_bytes);
     if mem::len(gpu_hint) == 0 {
         if sample.active_gpu |active| {
             let name = active.as_bytes();
-            adapter_index = gpu_index(name);
+            adapter_index = gpu_index_with_vram(name, sample.active_gpu_vram_bytes);
         }
     }
     if mem::len(gpu_hint) == 0 and adapter_index < 0 and sample.gpus.len() == 1 {
         if sample.gpus.at(0) |adapter| {
             let name = adapter.as_bytes();
-            adapter_index = gpu_index(name);
+            adapter_index = gpu_index_with_vram(name, sample.active_gpu_vram_bytes);
         }
     }
     var host_gpu = 0.0;
-    var vram: []u8 = "unknown capacity or process counter";
+    var host_vram_gib = 0.0;
+    if sample.active_gpu_vram_bytes |host_bytes| {
+        if host_bytes > 0 {
+            host_vram_gib = gib(host_bytes);
+        }
+    }
     if adapter_index >= 0 {
         let card = gpu_profile(adapter_index);
         host_gpu = card.score;
-        if sample.peak_dedicated_vram_bytes |bytes| {
-            if card.memory_gib > 0.0 {
-                vram = "below 90% of profile capacity during recording";
-                if gib(bytes) >= card.memory_gib * 0.9 {
-                    vram = "dedicated VRAM pressure candidate";
-                }
+        if host_vram_gib <= 0.0 {
+            host_vram_gib = card.memory_gib;
+        }
+    }
+    var vram: []u8 = "unknown capacity or process counter";
+    if sample.peak_dedicated_vram_bytes |bytes| {
+        if host_vram_gib > 0.0 {
+            vram = "below 90% of profile capacity during recording";
+            if gib(bytes) >= host_vram_gib * 0.9 {
+                vram = "dedicated VRAM pressure candidate";
             }
         }
     }
@@ -446,6 +630,11 @@ fn estimate_with_basis(info: Inspection, sample: Measurement, assume_fps: f64, g
     if sample.fps |measured| {
         if measured > 0.0 {
             baseline = measured;
+            if sample.frame_mean_ms |mean_ms| {
+                if mean_ms > 0.0 {
+                    baseline = 1000.0 / mean_ms;
+                }
+            }
             basis = "reported frame measurement";
         }
     }

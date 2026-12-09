@@ -363,6 +363,118 @@ fn inspect_path(root: []u8, var out: Inspection, depth: i64, required: bool) -> 
     return;
 }
 
+fn is_sep(byte: u8) -> bool {
+    return byte == 47 or byte == 92;
+}
+
+fn trim_seps(p: []u8) -> []u8 {
+    var end = mem::len(p);
+    while end > 1 and is_sep(p[end - 1]) {
+        if end == 3 and p[1] == 58 {
+            break;
+        }
+        end = end - 1;
+    }
+    return p[0..end];
+}
+
+fn parent_dir(raw: []u8) -> []u8 {
+    let p = trim_seps(raw);
+    let n = mem::len(p);
+    if n <= 1 {
+        return "";
+    }
+    if n == 3 and p[1] == 58 and is_sep(p[2]) {
+        return "";
+    }
+    var i = n;
+    while i > 0 and !is_sep(p[i - 1]) {
+        i = i - 1;
+    }
+    if i == 0 {
+        return "";
+    }
+    if i == 1 {
+        return p[0..1];
+    }
+    if i == 3 and p[1] == 58 {
+        return p[0..3];
+    }
+    return trim_seps(p[0..(i - 1)]);
+}
+
+fn base_name(raw: []u8) -> []u8 {
+    let p = trim_seps(raw);
+    let n = mem::len(p);
+    var i = n;
+    while i > 0 and !is_sep(p[i - 1]) {
+        i = i - 1;
+    }
+    return p[i..n];
+}
+
+fn eq_ci(a: []u8, b: []u8) -> bool {
+    return mem::len(a) == mem::len(b) and matches(a, 0, b);
+}
+
+fn is_container_dir(name: []u8) -> bool {
+    return mem::len(name) == 0 or
+        eq_ci(name, "common") or eq_ci(name, "steamapps") or
+        eq_ci(name, "program files") or eq_ci(name, "program files (x86)") or
+        eq_ci(name, "users") or eq_ci(name, "games") or eq_ci(name, "steamlibrary");
+}
+
+fn usable_root(dir: []u8) -> bool {
+    let n = mem::len(dir);
+    if n <= 1 or (n == 3 and dir[1] == 58 and is_sep(dir[2])) {
+        return false;
+    }
+    return !is_container_dir(base_name(dir));
+}
+
+fn is_arch_dir(name: []u8) -> bool {
+    return eq_ci(name, "win64") or eq_ci(name, "win32") or eq_ci(name, "x64") or
+        eq_ci(name, "x86") or eq_ci(name, "x86_64") or eq_ci(name, "amd64");
+}
+
+fn build_root(image: []u8) -> []u8 {
+    let dir = parent_dir(image);
+    if mem::len(dir) == 0 {
+        return image;
+    }
+    let leaf = base_name(dir);
+    if is_arch_dir(leaf) {
+        let up1 = parent_dir(dir);
+        let up1_name = base_name(up1);
+        if eq_ci(up1_name, "binaries") {
+            let up2 = parent_dir(up1);
+            let up3 = parent_dir(up2);
+            if usable_root(up3) {
+                return up3;
+            }
+            if usable_root(up2) {
+                return up2;
+            }
+        }
+        if eq_ci(up1_name, "bin") {
+            let up2 = parent_dir(up1);
+            if usable_root(up2) {
+                return up2;
+            }
+        }
+        if usable_root(up1) {
+            return up1;
+        }
+    }
+    if eq_ci(leaf, "bin") or eq_ci(leaf, "binaries") or eq_ci(leaf, "game") {
+        let up1 = parent_dir(dir);
+        if usable_root(up1) {
+            return up1;
+        }
+    }
+    return dir;
+}
+
 fn inspect(root: []u8) -> fs::Error!Inspection {
     var out = blank_inspection();
     try inspect_path(root, var out, 0, true);

@@ -3,6 +3,21 @@
 Windows ゲームを計測して Steam ストア向けの最低・推奨動作環境を下書きします。実行時はオフラインで動作します。<br>
 Measure a Windows game and draft its Minimum and Recommended Steam store requirements. Runs offline.
 
+> [!WARNING]
+> **開発初期のため、まだまだ問題・未対応ケースがあります / Early release — known issues & limitations**
+>
+> 環境やゲームの作りによっては正しく動かない・推定が大きくブレる場合があります。動かなかったゲームやエラーは [Issues](https://github.com/soyukke/specfloor/issues) で報告いただけると順次修正します。<br>
+> This tool is still early and has known gaps. Some games or setups may fail to capture or produce inaccurate drafts. Please report failures in [Issues](https://github.com/soyukke/specfloor/issues).
+>
+> - **管理者として起動してください（または手動 FPS を入力）**: **Specfloor UI.exe** を右クリック →「管理者として実行」すると ETW（PresentMon）で表示 FPS を自動計測します。非管理者のまま測る場合は「詳細設定」の **手動 FPS** を入力してください（未入力だと CPU / GPU 欄が `[検証した機種]` になります）。<br>
+>   **Run as Administrator (or enter Manual FPS)**: Running as administrator enables ETW (PresentMon) FPS capture. Without admin rights, enter your observed FPS in Advanced Settings, or CPU/GPU will stay `[Tested model]`.
+> - **Steam 連携ビルド・ランチャー経由のゲーム**: `.exe` を直接開くと Steam 側で起動し直すゲームは GUI では失敗することがあります。起動後に CLI の `specfloor.exe run <Game.exe> --until-exit --pid <PID>` を使ってください。<br>
+>   **Steam-restarting / launcher games**: Games that relaunch through Steam cannot be tracked by direct GUI launch; attach with `specfloor.exe run <Game.exe> --until-exit --pid <PID>`.
+> - **未対応ハードウェアあり**: 現在はデスクトップ CPU 34 機種・GPU 48 機種のみ対応しています。**ノート PC 用 GPU（Laptop / Mobile）** や未登録の CPU/GPU では `[検証した機種]` になります（順次拡大中）。<br>
+>   **Partial hardware coverage**: Currently recognizes 34 desktop CPUs and 48 desktop GPUs. **Laptop/mobile GPUs** and unlisted hardware fall back to `[Tested model]`.
+> - **スクリーニング用の下書きです**: アンチチート・管理者要求ゲーム・一部フレーム上限／スピンウェイト実装では計測できないか過大・過小になる場合があります。公開前に必ず実機と Steam Deck で検証してください。<br>
+>   **Screening draft only**: Anti-cheat, elevated games, or spin-wait frame caps may fail or skew results. Always verify on candidate hardware and Steam Deck before publishing.
+
 ## GUI で使う / Quick start
 
 1. Releases から **specfloor-win64.zip** を入手し、Windows 10/11 x64 で展開します。**Specfloor UI.exe** をダブルクリックします。<br>
@@ -39,14 +54,14 @@ Read the `Output:` line for the output folder, or pass `--out-dir DIR`. `--no-op
 | `steam-requirements.txt` | 日英のストア欄 / Store text in Japanese and English |
 | `specfloor-report.html` | コピー、診断、Steam ユーザーカバー率、Steam Deck 比較、計測根拠 / Copy controls, diagnosis, Steam coverage, Deck comparison, and evidence |
 
-推定目標は 1080p の最低 30／推奨 60 FPS です。公開前に候補 PC と Steam Deck で動作を確認してください。<br>
-Estimates target 1080p at 30 FPS minimum and 60 FPS recommended. Validate on candidate PCs and Steam Deck before publishing.
+推定目標は 1080p の最低 30／推奨 60 FPS です。1080p 以外の解像度で計測した場合はクライアント領域の画素数から 1080p 換算を行います。`Binaries\Win64` や `bin\x64` 配下の `.exe` を指定した場合も、ゲーム本体のルートフォルダ容量を自動検出します。公開前に候補 PC と Steam Deck で動作を確認してください。<br>
+Estimates target 1080p at 30 FPS minimum and 60 FPS recommended. Captures at other client resolutions are normalized to 1080p, and nested executables under folders such as `Binaries\Win64` or `bin\x64` resolve to the game root for storage sizing. Validate on candidate PCs and Steam Deck before publishing.
 
 RAM は Working Set のピークに余裕率（最低 20%、推奨 35%）を加え、Private Commit のピークと比較します。大きい方に OS などの 2 GiB を加えて既定の容量ティアに切り上げます。Private Commit は RAM とページファイルが裏付けるコミット容量の目安です。<br>
 RAM sizing takes the larger of peak Working Set with headroom (20% Minimum, 35% Recommended) and peak Private Commit, adds 2 GiB for the OS and background use, and rounds up to a standard tier. Private Commit indicates the demand for backing from RAM and the page file.
 
-最忙スレッドが 95% 以上でも、GPU に余力があり、実測フレーム間隔の標準偏差が平均の 10% 以下で目標 FPS を満たす場合は、CPU 要求を計測ホストの性能以内に収めます。平均 FPS で 1% の許容差を設けています。旧形式の固定時間計測では、30／60／120 FPS の近傍をフレーム上限の手がかりにします。<br>
-With a busiest thread at 95% or higher, GPU headroom and stable measured frame intervals can bound CPU requirements by the measurement host. Stability requires a standard deviation within 10% of the mean and a measured rate within 1% of the tier target or higher. Older fixed-duration captures use proximity to 30, 60, or 120 FPS as evidence of a possible cap.
+CPU 要求は持続負荷（スレッド使用率・実効スレッド数の P90）と ETW の `CPUBusy`（取得時）を優先して算出します。`CPUBusy` が取れない環境で最忙スレッドが 95% 以上になっても、GPU に余力があり、実測フレーム間隔の標準偏差が平均の 10% 以下で目標 FPS を満たす場合は、CPU 要求を計測ホストの性能以内に収めます。平均 FPS で 1% の許容差を設けています。<br>
+CPU sizing prefers sustained P90 thread metrics and ETW `CPUBusy` when available. When `CPUBusy` is unavailable and the busiest thread is 95% or higher, GPU headroom and stable measured frame intervals (standard deviation within 10% of the mean, within 1% of the tier target or higher) bound CPU requirements by the measurement host.
 
 ## ソースからビルド＆検証 / Build and verify
 

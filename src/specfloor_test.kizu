@@ -1,3 +1,4 @@
+import std::mem;
 import std::testing;
 
 test "truncated executable does not produce architecture or SIMD evidence" {
@@ -19,4 +20,41 @@ test "GPU screening checks the API and VRAM independently" {
     testing::expect(!gpu_fits(gpu_profile(1), 10.0, 1.0, info));
     testing::expect(!gpu_fits(gpu_profile(2), 10.0, 4.1, info));
     testing::expect(gpu_fits(gpu_profile(2), 10.0, 4.0, info));
+}
+
+test "build_root climbs out of nested binary folders safely" {
+    testing::expect(mem::equal_bytes(
+        build_root("E:\\SteamLibrary\\steamapps\\common\\Palworld\\Pal\\Binaries\\Win64\\Palworld-Win64-Shipping.exe"),
+        "E:\\SteamLibrary\\steamapps\\common\\Palworld"
+    ));
+    testing::expect(mem::equal_bytes(
+        build_root("E:\\SteamLibrary\\steamapps\\common\\Satisfactory\\Engine\\Binaries\\Win64\\FactoryGameSteam-Win64-Shipping.exe"),
+        "E:\\SteamLibrary\\steamapps\\common\\Satisfactory"
+    ));
+    testing::expect(mem::equal_bytes(
+        build_root("E:\\SteamLibrary\\steamapps\\common\\Factorio\\bin\\x64\\factorio.exe"),
+        "E:\\SteamLibrary\\steamapps\\common\\Factorio"
+    ));
+    testing::expect(mem::equal_bytes(
+        build_root("E:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe"),
+        "E:\\SteamLibrary\\steamapps\\common\\ELDEN RING"
+    ));
+    testing::expect(mem::equal_bytes(
+        build_root("E:\\SteamLibrary\\steamapps\\common\\Valheim\\valheim.exe"),
+        "E:\\SteamLibrary\\steamapps\\common\\Valheim"
+    ));
+    testing::expect(mem::equal_bytes(
+        build_root("C:\\Program Files\\bin\\app.exe"),
+        "C:\\Program Files\\bin"
+    ));
+}
+
+test "CPU and GPU host matching uses boundaries, longest key, and DXGI VRAM" {
+    testing::expect(cpu_index("AMD Ryzen 5 5600X 6-Core Processor") == 28);
+    testing::expect(cpu_index("AMD Ryzen 5 5600G with Radeon Graphics") == -1);
+    testing::expect(cpu_index("12th Gen Intel(R) Core(TM) i5-12400F") == 9);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce GTX 1060", 3221225472) == 4);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce GTX 1060", 6442450944) == 5);
+    testing::expect(gpu_index_with_vram("NVIDIA GeForce RTX 4070 SUPER", null) == 37);
+    testing::expect(gpu_index_with_vram("AMD Radeon RX 7800 XT", null) == 46);
 }

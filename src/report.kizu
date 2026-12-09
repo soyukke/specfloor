@@ -213,11 +213,6 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
     }
     try html.write("</dd></div><div><dt>FPS <small>");
     try html.escape(fps_evidence(report.fps_basis));
-    if sample.sampling_start_seconds |start| {
-        if start >= 0.0 and mem::equal_bytes(report.fps_basis, "ETW displayed frames") {
-            try html.write(" · 表示間隔 P75");
-        }
-    }
     try html.write("</small></dt><dd>");
     if report.baseline_fps > 0.0 {
         try html.decimal(report.baseline_fps);
@@ -225,6 +220,21 @@ fn report_evidence(var html: Text, info: Inspection, sample: Measurement, report
         try html.write("未計測");
     }
     try html.write("</dd></div>");
+    if sample.capture_width |w| {
+        if sample.capture_height |h| {
+            if w > 0 and h > 0 {
+                try html.write("<div><dt>計測解像度</dt><dd>");
+                try html.write_i64(w);
+                try html.write("×");
+                try html.write_i64(h);
+                let pixels = cast<f64>(w) * cast<f64>(h);
+                if pixels > 2073600.0 * 1.08 or pixels < 2073600.0 * 0.92 {
+                    try html.write("（1080p 換算）");
+                }
+                try html.write("</dd></div>");
+            }
+        }
+    }
     if mem::equal_bytes(report.ram_diagnosis, ram_commit_gap) {
         try metric(var html, "RAM 推定", "Private Commit のピークが Working Set を大きく上回っています。両ティアでコミットの裏付け容量を見込み、余裕率は Working Set にだけ適用します。");
     }

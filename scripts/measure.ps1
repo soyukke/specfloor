@@ -67,10 +67,17 @@ $result = [ordered]@{
     gpu_engine_p75_pct = $null
     gpu_busy_p75_ms = $null
     gpu_busy_p90_ms = $null
+    cpu_busy_p75_ms = $null
+    cpu_busy_p90_ms = $null
     active_gpu = $null
+    active_gpu_vram_bytes = $null
+    capture_width = $null
+    capture_height = $null
     gpu_samples = 0
     peak_effective_threads = 0.0
+    effective_threads_p90 = $null
     peak_thread_pct = $null
+    thread_p90_pct = $null
     peak_second_thread_pct = $null
     fps = $null
     frame_time_ms = $null
@@ -93,6 +100,9 @@ $clock = [Diagnostics.Stopwatch]::new()
 $last = 0.0
 $started = $false
 $engineSamples = [Collections.Generic.List[double]]::new()
+$threadSamples = [Collections.Generic.List[double]]::new()
+$effectiveSamples = [Collections.Generic.List[double]]::new()
+$resolutionCounts = @{}
 $adapterActivity = @{}
 $snapshots = [Collections.Generic.List[object]]::new()
 $visibleWindows = @{}
@@ -185,6 +195,9 @@ function Select-VisibleSamples {
     $result.peak_second_thread_pct = $null
     $result.peak_effective_threads = 0.0
     $engineSamples.Clear()
+    $threadSamples.Clear()
+    $effectiveSamples.Clear()
+    $resolutionCounts.Clear()
     $adapterActivity.Clear()
     $prior = @{}
     foreach ($sample in $visible) {
@@ -198,6 +211,9 @@ function Select-VisibleSamples {
             $engineSamples.Add($sample.Gpu)
             $result.peak_gpu_engine_pct = [Math]::Max([double]$result.peak_gpu_engine_pct, $sample.Gpu)
         }
+        if ($sample.Resolution) {
+            $resolutionCounts[$sample.Resolution] = [int]$resolutionCounts[$sample.Resolution] + 1
+        }
         foreach ($luid in $sample.Adapters.Keys) { $adapterActivity[$luid] += $sample.Adapters[$luid] }
         foreach ($id in $sample.Visible.Keys) {
             if (!$visibleWindows.ContainsKey($id)) { $visibleWindows[$id] = [Collections.Generic.List[object]]::new() }
@@ -210,11 +226,13 @@ function Select-VisibleSamples {
             $prior[$id] = $sample.Index
         }
         $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $sample.Effective)
+        if ($sample.Effective -gt 0) { $effectiveSamples.Add($sample.Effective) }
         if ($sample.SecondThread -ne $null) {
             $result.peak_second_thread_pct = [Math]::Max([double]$result.peak_second_thread_pct, $sample.SecondThread)
         }
         if ($sample.Thread -ne $null) {
             $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $sample.Thread)
+            $threadSamples.Add($sample.Thread)
         }
     }
     $result.gpu_samples = $engineSamples.Count
@@ -248,18 +266,22 @@ function Read-FrameTrace {
                         Total = 0.0
                         Squares = 0.0
                         Busy = [Collections.Generic.List[double]]::new()
-                        Times = [Collections.Generic.List[double]]::new()
+                        CpuBusy = [Collections.Generic.List[double]]::new()
                     }
                 }
                 $stream = $streams[$key]
                 $stream.Count++
                 $stream.Total += $displayed
                 $stream.Squares += $displayed * $displayed
-                if ($untilExit) { $stream.Times.Add($displayed) }
                 $busy = 0.0
                 $busyValue = if ($null -ne $_.GPUBusy) { $_.GPUBusy } else { $_.MsGPUBusy }
                 if ([double]::TryParse($busyValue, $style, $culture, [ref]$busy) -and $busy -gt 0) {
                     $stream.Busy.Add($busy)
+                }
+                $cpuBusy = 0.0
+                $cpuBusyValue = if ($null -ne $_.CPUBusy) { $_.CPUBusy } else { $_.MsCPUBusy }
+                if ([double]::TryParse($cpuBusyValue, $style, $culture, [ref]$cpuBusy) -and $cpuBusy -gt 0) {
+                    $stream.CpuBusy.Add($cpuBusy)
                 }
             }
         }
@@ -271,15 +293,16 @@ function Read-FrameTrace {
         $result.frame_mean_ms = $mean
         $result.frame_relative_variance = [Math]::Max(0.0, $best.Squares / $best.Count / ($mean * $mean) - 1.0)
         $result.frame_time_ms = $mean
-        if ($untilExit) {
-            $best.Times.Sort()
-            $result.frame_time_ms = $best.Times[[int]([Math]::Ceiling($best.Count * 0.75) - 1)]
-        }
         $result.fps = 1000.0 / $result.frame_time_ms
         if ($best.Busy.Count -ge 10 -and $best.Busy.Count -ge $best.Count * 0.75) {
             $best.Busy.Sort()
             $result.gpu_busy_p75_ms = $best.Busy[[int]([Math]::Ceiling($best.Busy.Count * 0.75) - 1)]
             $result.gpu_busy_p90_ms = $best.Busy[[int]([Math]::Ceiling($best.Busy.Count * 0.9) - 1)]
+        }
+        if ($best.CpuBusy.Count -ge 10 -and $best.CpuBusy.Count -ge $best.Count * 0.75) {
+            $best.CpuBusy.Sort()
+            $result.cpu_busy_p75_ms = $best.CpuBusy[[int]([Math]::Ceiling($best.CpuBusy.Count * 0.75) - 1)]
+            $result.cpu_busy_p90_ms = $best.CpuBusy[[int]([Math]::Ceiling($best.CpuBusy.Count * 0.9) - 1)]
         }
     }
 }
@@ -385,6 +408,8 @@ try {
         $working = 0L
         $effective = 0.0
         $visible = @{}
+        $sampleResolution = $null
+        $samplePixels = 0L
         $threadPeak = $null
         $secondThread = $null
         $dedicated = $null
@@ -398,7 +423,17 @@ try {
                 $time = $proc.TotalProcessorTime.TotalSeconds
                 $private += $proc.PrivateMemorySize64
                 $working += $proc.WorkingSet64
-                if ([SpecfloorJob]::Visible($proc.MainWindowHandle)) { $visible[$member] = $true }
+                if ([SpecfloorJob]::Visible($proc.MainWindowHandle)) {
+                    $visible[$member] = $true
+                    $size = [SpecfloorJob]::ClientSize($proc.MainWindowHandle)
+                    if ($size) {
+                        $pixels = [long]$size[0] * [long]$size[1]
+                        if ($pixels -gt $samplePixels) {
+                            $samplePixels = $pixels
+                            $sampleResolution = "$($size[0])x$($size[1])"
+                        }
+                    }
+                }
                 $current[$identity] = $time
                 if ($elapsed -gt 0 -and $previous.ContainsKey($identity)) {
                     $effective += ($time - $previous[$identity]) / $elapsed
@@ -425,6 +460,7 @@ try {
         }
         if ($null -ne $threadPeak) {
             $result.peak_thread_pct = [Math]::Max([double]$result.peak_thread_pct, $threadPeak)
+            $threadSamples.Add($threadPeak)
         }
         if ($null -ne $secondThread) {
             $result.peak_second_thread_pct = [Math]::Max([double]$result.peak_second_thread_pct, $secondThread)
@@ -434,9 +470,13 @@ try {
         if ($current.Count) {
             $result.samples++
             if ($visible.Count) { $result.visible_samples++ }
+            if ($sampleResolution) {
+                $resolutionCounts[$sampleResolution] = [int]$resolutionCounts[$sampleResolution] + 1
+            }
             $result.peak_private_bytes = [Math]::Max($result.peak_private_bytes, $private)
             $result.peak_working_set_bytes = [Math]::Max($result.peak_working_set_bytes, $working)
             $result.peak_effective_threads = [Math]::Max($result.peak_effective_threads, $effective)
+            if ($effective -gt 0) { $effectiveSamples.Add($effective) }
         }
 
         $runningGpu = $null
@@ -449,11 +489,10 @@ try {
             }
             $engine = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter $filter -OperationTimeoutSec 3)
             if ($engine.Count) {
-                if ($untilExit) {
+                if ($untilExit -and $visible.Count -gt 0) {
                     foreach ($counter in $engine) {
-                        if ($counter.UtilizationPercentage -gt 0 -and
-                            $counter.Name -match '^pid_(\d+)_.*_engtype_3D$' -and
-                            $visible.ContainsKey([int]$Matches[1])) {
+                        if ($counter.Name -match '^pid_(\d+)_.*_engtype_3D$' -and
+                            ($counter.UtilizationPercentage -gt 0 -or ($null -ne $dedicated -and $dedicated -ge 16777216L))) {
                             $rendering = $true
                             break
                         }
@@ -477,7 +516,7 @@ try {
         } catch [Microsoft.Management.Infrastructure.CimException] {}
         if ($untilExit -and $current.Count) {
             $snapshots.Add(@{ At = $now; Index = $snapshots.Count; Visible = $visible
-                Rendering = $rendering
+                Rendering = $rendering; Resolution = $sampleResolution
                 Private = $private; Working = $working; Vram = $dedicated; Gpu = $runningGpu
                 Thread = $threadPeak; SecondThread = $secondThread; Effective = $effective; Adapters = $sampleAdapters })
         }
@@ -497,12 +536,31 @@ try {
         $engineSamples.Sort()
         $result.gpu_engine_p75_pct = $engineSamples[[int]([Math]::Ceiling($engineSamples.Count * 0.75) - 1)]
     }
+    if ($threadSamples.Count -ge 8) {
+        $threadSamples.Sort()
+        $result.thread_p90_pct = $threadSamples[[int]([Math]::Ceiling($threadSamples.Count * 0.9) - 1)]
+    }
+    if ($effectiveSamples.Count -ge 8) {
+        $effectiveSamples.Sort()
+        $result.effective_threads_p90 = $effectiveSamples[[int]([Math]::Ceiling($effectiveSamples.Count * 0.9) - 1)]
+    }
+    if ($resolutionCounts.Count) {
+        $dominantResolution = ($resolutionCounts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+        if ($dominantResolution -match '^(\d+)x(\d+)$') {
+            $result.capture_width = [int]$Matches[1]
+            $result.capture_height = [int]$Matches[2]
+        }
+    }
     if ($adapterActivity.Count) {
         $orderedAdapters = @($adapterActivity.GetEnumerator() | Sort-Object Value -Descending)
         if ($orderedAdapters[0].Value -gt 0 -and ($orderedAdapters.Count -eq 1 -or
             $orderedAdapters[0].Value -gt 4 * $orderedAdapters[1].Value)) {
             $luid = $orderedAdapters[0].Key.Split('_')
-            $result.active_gpu = [SpecfloorJob]::AdapterName([Convert]::ToUInt32($luid[1], 16), [Convert]::ToUInt32($luid[2], 16))
+            $high = [Convert]::ToUInt32($luid[1], 16)
+            $low = [Convert]::ToUInt32($luid[2], 16)
+            $result.active_gpu = [SpecfloorJob]::AdapterName($high, $low)
+            $vramBytes = [SpecfloorJob]::AdapterVram($high, $low)
+            if ($vramBytes -gt 0) { $result.active_gpu_vram_bytes = [long]$vramBytes }
         }
     }
     if ($trace) {

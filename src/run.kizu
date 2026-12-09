@@ -95,7 +95,7 @@ fn run_game(argc: i64) -> CliError!process::ExitStatus {
     let absolute = try fs::real_path_alloc(system, alloc, target);
     defer absolute.deinit(alloc);
     let image = absolute.as_bytes();
-    let info = try inspect(path::dirname(image));
+    let info = try inspect(build_root(image));
     try add_option(var options, "--exe", image);
     if until_exit {
         try add_option(var options, "--until-exit", "true");
