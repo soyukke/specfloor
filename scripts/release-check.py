@@ -412,15 +412,18 @@ public sealed class SpecfloorE2EGlForm : Form {
                 throw ('E2E one-click select-pid failed: ' + ($stSel2 | ConvertTo-Json -Compress))
             }
 
-            $hasGpuCounter = $false
+            $hasHardwareGpu = $false
             try {
+                $vcs = @(Get-CimInstance -Class Win32_VideoController -OperationTimeoutSec 3 -ErrorAction Stop | Where-Object {
+                    $_.Name -and $_.Name -notmatch 'Microsoft Basic|Microsoft Hyper-V|Remote Display|Virtual'
+                })
                 $gpuRows = @(Get-CimInstance -Class Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -OperationTimeoutSec 3 -ErrorAction Stop)
-                $hasGpuCounter = $gpuRows.Count -gt 0
+                $hasHardwareGpu = ($vcs.Count -gt 0) -and ($gpuRows.Count -gt 0)
             } catch {}
 
             $stAtt = (Invoke-Ui2Http -Method 'POST' -Route 'start' -Body '{"fps":"","throttle":false}').Body | ConvertFrom-Json
             if ($stAtt.phase -ne 'active') { throw 'E2E attach capture did not start' }
-            if ($hasGpuCounter) {
+            if ($hasHardwareGpu) {
                 $sawCap = $false
                 for ($n = 0; $n -lt 30; $n++) {
                     Start-Sleep -Milliseconds 500
