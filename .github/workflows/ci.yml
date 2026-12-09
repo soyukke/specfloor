@@ -78,6 +78,9 @@ jobs:
     env:
       KIZU_VERSION: "0.24.0"
       KIZU_SHA256: "55460a43fb45bd03bd2f39dc6b8f080e45add9c59722b8ac8fff441be8c39879"
+      LLVM_MINGW_TAG: "20261202"
+      LLVM_MINGW_NAME: "llvm-mingw-20261202-ucrt-x86_64"
+      LLVM_MINGW_SHA256: "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158"
     steps:
       - uses: actions/checkout@v4
 
@@ -85,10 +88,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install kizu for Windows
+      - name: Cache llvm-mingw
+        id: cache-mingw
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm-mingw
+          key: windows-${{ env.LLVM_MINGW_NAME }}
+
+      - name: Install kizu and llvm-mingw for Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
           $zip = Join-Path $env:RUNNER_TEMP 'kizu.zip'
           $dir = Join-Path $env:RUNNER_TEMP 'kizu'
           Invoke-WebRequest -Uri "https://github.com/kizu-lang/kizu/releases/download/v$($env:KIZU_VERSION)/kizu-v$($env:KIZU_VERSION)-windows-amd64.zip" -OutFile $zip
@@ -102,22 +113,33 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $kizuBin
           Add-Content -Path $env:GITHUB_ENV -Value ("KIZU_LIB_DIR=" + (Join-Path $kizuRoot 'lib\kizu'))
 
+          $mingwBase = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
+          $mingwRoot = Join-Path $mingwBase $env:LLVM_MINGW_NAME
+          if (-not (Test-Path (Join-Path $mingwRoot 'bin\x86_64-w64-mingw32-clang.exe'))) {
+            New-Item -ItemType Directory -Path $mingwBase -Force | Out-Null
+            $mingwZip = Join-Path $env:RUNNER_TEMP ($env:LLVM_MINGW_NAME + '.zip')
+            Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$($env:LLVM_MINGW_TAG)/$($env:LLVM_MINGW_NAME).zip" -OutFile $mingwZip
+            $mingwHash = (Get-FileHash -Algorithm SHA256 -Path $mingwZip).Hash.ToLowerInvariant()
+            if ($mingwHash -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw SHA-256 mismatch: $mingwHash" }
+            tar -xf $mingwZip -C $mingwBase
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to extract llvm-mingw' }
+            Remove-Item -LiteralPath $mingwZip -Force
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value ("KIZU_MINGW_ROOT=" + $mingwRoot)
+
       - name: Build Windows release ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           kizu check .
+          kizu lint .
           kizu test .
           New-Item -ItemType Directory -Path 'target\dist' -Force | Out-Null
           kizu build --target native --opt -o 'target\dist\specfloor.exe' .
-          $gcc = Get-Command 'x86_64-w64-mingw32-gcc' -ErrorAction SilentlyContinue
-          if (-not $gcc) { $gcc = Get-Command 'gcc' -ErrorAction SilentlyContinue }
-          if (-not $gcc -and (Test-Path 'C:\msys64\mingw64\bin\gcc.exe')) { $gcc = Get-Command 'C:\msys64\mingw64\bin\gcc.exe' }
-          if (-not $gcc) { throw 'MinGW gcc not found' }
-          & $gcc.Source -Os -municode -mwindows '-Wl,--no-insert-timestamp' -o 'target\dist\Specfloor UI.exe' 'scripts\launch-ui.c'
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to compile Specfloor UI.exe' }
+          $clang = Join-Path $env:KIZU_MINGW_ROOT 'bin\x86_64-w64-mingw32-clang.exe'
+          & $clang -Os -municode -mwindows '-Wl,--no-insert-timestamp' -o 'target\dist\Specfloor UI.exe' 'scripts\launch-ui.c'
           python -B scripts/dist-win64.py
-          if ($LASTEXITCODE -ne 0) { throw 'dist-win64.py failed' }
 
       - name: Verify ZIP and run Windows smoke tests
         shell: pwsh
